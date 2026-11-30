@@ -40,6 +40,8 @@ fn shared(dir: &std::path::Path) -> SharedRef {
             .collect(),
         block_interval_ms: None,
         mint_phase_blocks: None,
+        issuance_speedup: None,
+        epoch_blocks: None,
     };
     let chain = Chain::open(dir, &genesis, Box::new(FakePow)).unwrap();
     Arc::new(Mutex::new(Shared::new(chain).unwrap()))
@@ -75,6 +77,9 @@ async fn read_endpoints() {
     assert_eq!(status["chain_id"], "utu-api");
     assert_eq!(status["height"], 0);
     assert_eq!(status["validators"], 4);
+    assert_eq!(status["bascule"]["state"], "en attente");
+    assert_eq!(status["bascule"]["required_candidates"], 7);
+    assert_eq!(status["bascule"]["mint_phase_over"], false);
 
     let addr = Address::from_bytes([1; 20]).to_string();
     let (code, acc) = call(&s, "GET", &format!("/accounts/{addr}"), None).await;
@@ -89,6 +94,8 @@ async fn read_endpoints() {
     let (code, v) = call(&s, "GET", "/validators", None).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(v["active"].as_array().unwrap().len(), 4);
+    assert_eq!(v["active"][0]["voting_power_bps"], 2_500);
+    assert!(v["candidates"].as_array().unwrap().is_empty());
 
     let (code, work) = call(&s, "GET", "/mint/work", None).await;
     assert_eq!(code, StatusCode::OK);

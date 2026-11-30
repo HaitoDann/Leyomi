@@ -11,7 +11,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uturoa_consensus::Evidence;
 use uturoa_core::{
-    Address, Amount, CommitCertificate, Hash, PublicKey, UNITS_PER_COIN, ValidatorInfo, decode,
+    Address, Amount, CommitCertificate, Hash, MAX_BLOCK_PRESENCE, Presence, PublicKey,
+    UNITS_PER_COIN, ValidatorInfo, ValidatorSet, decode,
 };
 
 /// Stake propre minimal d'un validateur : 10 000 pièces.
@@ -36,6 +37,28 @@ pub const JAIL_MIN_BLOCKS: u64 = EPOCH_BLOCKS;
 pub const UNBONDING_BLOCKS: u64 = 21 * EPOCH_BLOCKS;
 /// En dessous, on ne retire plus de validateur actif pour absence.
 pub const MIN_ACTIVE_VALIDATORS: usize = 4;
+/// Époques de présence prises en compte pour la bascule (ADR 0009).
+pub const PRESENCE_EPOCHS: usize = 3;
+/// Candidats prêts exigés pour démarrer la bascule (ADR 0009).
+pub const MIN_READY_CANDIDATES: usize = 7;
+/// Étapes de la transition progressive, une par époque au plus (ADR 0009).
+pub const TRANSITION_STEPS: u32 = 30;
+
+/// Avancement de la bascule vers la preuve d'enjeu (ADR 0009).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[borsh(use_discriminant = true)]
+#[repr(u8)]
+pub enum Transition {
+    /// Ensemble d'amorçage seul : phase 1, ou bascule reportée faute de
+    /// candidats prêts.
+    #[default]
+    Waiting = 0,
+    /// Étape `k` (1 à 29) : ensemble mixte, les validateurs d'amorçage pèsent
+    /// `(30 − k) / 30` du poids total.
+    Step(u32) = 1,
+    /// Ensemble à stake seul.
+    Done = 2,
+}
 /// Part de la caution confisquée versée à celui qui prouve la faute.
 pub const REPORTER_REWARD_PERCENT: u128 = 10;
 
@@ -83,11 +106,38 @@ pub struct ValidatorRecord {
     pub jailed_this_epoch: bool,
     /// Dernière version de protocole signalée.
     pub signaled_version: u32,
+    /// Présence comme observateur (signatures de présence) sur l'époque en
+    /// cours : blocs signés et blocs attendus (ADR 0009).
+    pub presence_signed: u64,
+    pub presence_expected: u64,
+    /// `(signés, attendus)` des dernières époques closes, la plus récente en
+    /// dernier ; au plus [`PRESENCE_EPOCHS`].
+    pub presence_history: Vec<(u64, u64)>,
 }
 
 impl ValidatorRecord {
     pub fn total_stake(&self) -> Amount {
         self.self_stake.saturating_add(self.delegated)
+    }
+
+    /// Prêt pour la bascule : présent comme observateur sur au moins 97 %
+    /// des blocs des [`PRESENCE_EPOCHS`] dernières époques closes.
+    pub fn presence_ready(&self) -> bool {
+        if self.presence_history.len() < PRESENCE_EPOCHS {
+            return false;
+        }
+        let (signed, expected) =
+            self.presence_history
+                .iter()
+                .fold((0u128, 0u128), |(s, e), (a, b)| {
+                    (
+                        s.saturating_add(u128::from(*a)),
+                        e.saturating_add(u128::from(*b)),
+                    )
+                });
+        expected > 0
+            && signed.saturating_mul(10_000)
+                >= expected.saturating_mul(u128::from(MIN_AVAILABILITY_BPS))
     }
 }
 
@@ -101,14 +151,65 @@ pub struct Staking {
     pub(crate) unbonding: BTreeMap<(u64, Address), Amount>,
     /// Opérateurs actifs pour le prochain bloc, triés par adresse.
     pub(crate) active: Vec<Address>,
-    /// Ensemble calculé pour le bloc d'après (délai de 2 blocs).
-    pub(crate) staged: Option<Vec<Address>>,
-    /// Ensembles de clés par hauteur de début, sur le délai de restitution.
-    pub(crate) set_history: BTreeMap<u64, Vec<PublicKey>>,
+    /// Ensemble calculé pour le bloc d'après (délai de 2 blocs), avec les poids.
+    pub(crate) staged: Option<Vec<(Address, u64)>>,
+    /// Ensembles (clés et poids) par hauteur de début, sur le délai de restitution.
+    pub(crate) set_history: BTreeMap<u64, ValidatorSet>,
     /// Preuves d'équivoque déjà sanctionnées.
     pub(crate) evidence_seen: BTreeSet<Hash>,
     /// Un retrait de validateur actif impose de recalculer l'ensemble.
     pub(crate) dirty: bool,
+    /// Avancement de la bascule.
+    pub(crate) transition: Transition,
+    /// Réseaux d'essai : bascule immédiate à la fin de la phase, sans
+    /// condition ni transition. Jamais utilisé par le protocole.
+    pub(crate) instant_switch: bool,
+}
+
+/// Poids de vote maximal d'un validateur, en pourcentage du poids total
+/// (ADR 0005) : la panne de deux validateurs au plafond (30 %) laisse le
+/// quorum atteignable.
+pub const MAX_POWER_PERCENT: u64 = 15;
+
+/// Plafonne les poids à [`MAX_POWER_PERCENT`] du total **après** plafonnement
+/// (remplissage par le haut) : les `k` plus gros reçoivent tous le même poids
+/// `x = 15 % × (k·x + reste)`, soit `x = 15 · reste / (100 − 15·k)`.
+/// Avec moins de 7 validateurs le plafond est inatteignable : poids égaux.
+pub(crate) fn cap_powers(set: &mut [(Address, u64)]) {
+    let cap = u128::from(MAX_POWER_PERCENT);
+    let n = u128::try_from(set.len()).unwrap_or(u128::MAX);
+    if n.saturating_mul(cap) < 100 {
+        for (_, p) in set.iter_mut() {
+            *p = 1;
+        }
+        return;
+    }
+    let mut sorted: Vec<u128> = set.iter().map(|(_, p)| u128::from(*p)).collect();
+    sorted.sort_unstable_by(|a, b| b.cmp(a));
+    let total: u128 = sorted.iter().sum();
+    let mut capped_sum = 0u128;
+    for k in 0..sorted.len() {
+        let rest = total.saturating_sub(capped_sum);
+        let k128 = u128::try_from(k).unwrap_or(u128::MAX);
+        let den = 100u128.saturating_sub(cap.saturating_mul(k128));
+        if den == 0 {
+            break;
+        }
+        let x = cap.saturating_mul(rest).checked_div(den).unwrap_or(0);
+        let next = sorted.get(k).copied().unwrap_or(0);
+        if next <= x {
+            if k > 0 {
+                let x = u64::try_from(x).unwrap_or(u64::MAX).max(1);
+                for (_, p) in set.iter_mut() {
+                    if u128::from(*p) > u128::from(x) {
+                        *p = x;
+                    }
+                }
+            }
+            return;
+        }
+        capped_sum = capped_sum.saturating_add(next);
+    }
 }
 
 fn info_is_valid(info: &ValidatorInfo) -> bool {
@@ -132,12 +233,21 @@ fn pro_rata(amount: Amount, num: u128, den: u128) -> Amount {
 }
 
 impl Staking {
-    /// Ensemble de clés en vigueur à la hauteur `height`.
-    pub fn set_at(&self, height: u64) -> Vec<PublicKey> {
+    /// Ensemble (clés et poids) en vigueur à la hauteur `height`.
+    pub fn set_at(&self, height: u64) -> ValidatorSet {
         self.set_history
             .range(..=height)
             .next_back()
-            .map(|(_, keys)| keys.clone())
+            .map(|(_, set)| set.clone())
+            .unwrap_or_default()
+    }
+
+    /// Dernier ensemble enregistré.
+    fn latest_set(&self) -> ValidatorSet {
+        self.set_history
+            .values()
+            .next_back()
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -157,61 +267,130 @@ impl Staking {
         self.keys.get(key).copied()
     }
 
+    /// Toutes les fiches de validateurs, par adresse d'opérateur.
+    pub fn records(&self) -> impl Iterator<Item = (&Address, &ValidatorRecord)> {
+        self.validators.iter()
+    }
+
+    /// Avancement de la bascule vers la preuve d'enjeu.
+    pub fn transition(&self) -> Transition {
+        self.transition
+    }
+
     pub fn active(&self) -> &[Address] {
         &self.active
     }
 
-    fn keys_of(&self, operators: &[Address]) -> Vec<PublicKey> {
-        operators
-            .iter()
-            .filter_map(|o| self.validators.get(o).map(|v| v.key.clone()))
-            .collect()
+    fn set_of(&self, operators: &[(Address, u64)]) -> ValidatorSet {
+        ValidatorSet {
+            members: operators
+                .iter()
+                .filter_map(|(o, p)| self.validators.get(o).map(|v| (v.key.clone(), *p)))
+                .collect(),
+        }
     }
 
-    /// Ensemble actif pour la hauteur `target`.
-    pub(crate) fn compute_set(&self, target: u64, phase_end: u64, max_active: u64) -> Vec<Address> {
-        let bootstrap: Vec<Address> = self
-            .validators
-            .iter()
-            .filter(|(_, v)| v.bootstrap && v.status == ValidatorStatus::Candidate)
-            .map(|(a, _)| *a)
-            .collect();
-        if target <= phase_end {
-            return bootstrap;
-        }
+    /// Validateurs à stake retenus : candidats hors amorçage, stake propre
+    /// suffisant, les mieux classés ; poids = stake total en pièces,
+    /// plafonné (ADR 0005, 0010), triés par adresse.
+    fn staked_set(&self, max_active: u64) -> Vec<(Address, u64)> {
         let mut ranked: Vec<(&Address, &ValidatorRecord)> = self
             .validators
             .iter()
             .filter(|(_, v)| {
-                v.status == ValidatorStatus::Candidate && v.self_stake >= MIN_VALIDATOR_STAKE
+                v.status == ValidatorStatus::Candidate
+                    && !v.bootstrap
+                    && v.self_stake >= MIN_VALIDATOR_STAKE
             })
             .collect();
         ranked.sort_by(|a, b| b.1.total_stake().cmp(&a.1.total_stake()).then(a.0.cmp(b.0)));
         let max = usize::try_from(max_active).unwrap_or(usize::MAX);
-        let mut chosen: Vec<Address> = ranked.into_iter().take(max).map(|(a, _)| *a).collect();
-        if chosen.len() < MIN_ACTIVE_VALIDATORS {
-            // Pas assez de validateurs à stake : l'amorçage continue.
-            return bootstrap;
-        }
+        let mut chosen: Vec<(Address, u64)> = ranked
+            .into_iter()
+            .take(max)
+            .map(|(a, v)| {
+                let power = v
+                    .total_stake()
+                    .checked_div(UNITS_PER_COIN)
+                    .unwrap_or(0)
+                    .max(1);
+                (*a, power)
+            })
+            .collect();
+        cap_powers(&mut chosen);
         chosen.sort();
         chosen
     }
 
+    /// Ensemble actif selon l'avancement de la bascule, avec le poids de
+    /// vote de chacun, figé jusqu'au prochain calcul.
+    pub(crate) fn compute_set(&self, max_active: u64) -> Vec<(Address, u64)> {
+        let bootstrap: Vec<(Address, u64)> = self
+            .validators
+            .iter()
+            .filter(|(_, v)| v.bootstrap && v.status == ValidatorStatus::Candidate)
+            .map(|(a, _)| (*a, 1))
+            .collect();
+        match self.transition {
+            Transition::Waiting => bootstrap,
+            Transition::Done => {
+                let staked = self.staked_set(max_active);
+                if staked.len() < MIN_ACTIVE_VALIDATORS {
+                    // Plus assez de validateurs à stake : l'amorçage revient.
+                    return bootstrap;
+                }
+                staked
+            }
+            Transition::Step(k) => {
+                let staked = self.staked_set(max_active);
+                if staked.is_empty() || bootstrap.is_empty() {
+                    return if staked.is_empty() { bootstrap } else { staked };
+                }
+                // Poids total de l'amorçage : S × (30 − k) / k, partagé.
+                let total: u128 = staked.iter().map(|(_, p)| u128::from(*p)).sum();
+                let remaining = TRANSITION_STEPS.saturating_sub(k);
+                let poa_total = total
+                    .saturating_mul(u128::from(remaining))
+                    .checked_div(u128::from(k.max(1)))
+                    .unwrap_or(0);
+                let n = u128::try_from(bootstrap.len()).unwrap_or(u128::MAX);
+                let each = u64::try_from(poa_total.checked_div(n).unwrap_or(0))
+                    .unwrap_or(u64::MAX)
+                    .max(1);
+                let mut set: Vec<(Address, u64)> =
+                    bootstrap.into_iter().map(|(a, _)| (a, each)).collect();
+                set.extend(staked);
+                set.sort();
+                set
+            }
+        }
+    }
+
     /// Fait avancer l'ensemble à la fin du bloc `height` : celui calculé il y
     /// a un bloc entre en vigueur au bloc `height + 1`.
-    pub(crate) fn rotate(&mut self, height: u64, phase_end: u64, max_active: u64) {
-        let next = self.staged.take().unwrap_or_else(|| self.active.clone());
-        if next != self.active {
-            let keys = self.keys_of(&next);
-            self.set_history.insert(height.saturating_add(1), keys);
-            self.active = next;
+    pub(crate) fn rotate(
+        &mut self,
+        height: u64,
+        phase_end: u64,
+        max_active: u64,
+        epoch_blocks: u64,
+    ) {
+        if let Some(next) = self.staged.take() {
+            let set = self.set_of(&next);
+            if set != self.latest_set() {
+                self.set_history.insert(height.saturating_add(1), set);
+            }
+            self.active = next.into_iter().map(|(a, _)| a).collect();
         }
         let target = height.saturating_add(2);
-        let switch = target == phase_end.saturating_add(1);
-        let epoch_end = height.checked_rem(EPOCH_BLOCKS) == Some(0);
+        let switch = self.instant_switch && target == phase_end.saturating_add(1);
+        if switch {
+            self.transition = Transition::Done;
+        }
+        let epoch_end = height.checked_rem(epoch_blocks) == Some(0);
         if self.dirty || switch || epoch_end {
-            let set = self.compute_set(target, phase_end, max_active);
-            if set != self.active {
+            let set = self.compute_set(max_active);
+            if self.set_of(&set) != self.latest_set() {
                 self.staged = Some(set);
             }
             self.dirty = false;
@@ -285,14 +464,15 @@ impl State {
                     epoch_expected: 0,
                     jailed_this_epoch: false,
                     signaled_version: 0,
+                    presence_signed: 0,
+                    presence_expected: 0,
+                    presence_history: Vec::new(),
                 },
             );
         }
-        let set = self
-            .staking
-            .compute_set(1, self.phase_end, self.params.max_active_validators);
-        let keys = self.staking.keys_of(&set);
-        self.staking.active = set;
+        let set = self.staking.compute_set(self.params.max_active_validators);
+        let keys = self.staking.set_of(&set);
+        self.staking.active = set.into_iter().map(|(a, _)| a).collect();
         self.staking.set_history.insert(1, keys);
     }
 
@@ -318,7 +498,7 @@ impl State {
             .verify(&self.chain_id, &keys)
             .map_err(|_| "certificat invalide")?;
         let signers: BTreeSet<u16> = commit.signatures.iter().map(|(i, _)| *i).collect();
-        for (index, key) in keys.iter().enumerate() {
+        for (index, (key, _)) in keys.members.iter().enumerate() {
             let Some(operator) = self.staking.keys.get(key).copied() else {
                 continue;
             };
@@ -336,6 +516,128 @@ impl State {
         Ok(())
     }
 
+    /// Vérifie les signatures de présence du bloc `height` (elles portent sur
+    /// le bloc `height − 1`) et compte la présence de chaque candidat non
+    /// d'amorçage. Signatures triées par clé, sans doublon, toutes de
+    /// candidats inscrits et valides : sinon le bloc est refusé.
+    pub(crate) fn record_presence(
+        &mut self,
+        height: u64,
+        parent_hash: &Hash,
+        presence: &[Presence],
+    ) -> Result<(), &'static str> {
+        if presence.len() > MAX_BLOCK_PRESENCE {
+            return Err("trop de signatures de présence");
+        }
+        let prev = height.saturating_sub(1);
+        if prev == 0 && !presence.is_empty() {
+            return Err("présence sur la genèse");
+        }
+        let mut signers: BTreeSet<Address> = BTreeSet::new();
+        let mut last: Option<&PublicKey> = None;
+        for p in presence {
+            if last.is_some_and(|l| *l >= p.key) {
+                return Err("présences non triées ou en double");
+            }
+            last = Some(&p.key);
+            let operator = *self
+                .staking
+                .keys
+                .get(&p.key)
+                .ok_or("présence d'une clé inconnue")?;
+            let candidate = self
+                .staking
+                .validators
+                .get(&operator)
+                .is_some_and(|v| v.status == ValidatorStatus::Candidate && !v.bootstrap);
+            if !candidate {
+                return Err("présence d'un non-candidat");
+            }
+            if !p.verify(&self.chain_id, prev, parent_hash) {
+                return Err("signature de présence invalide");
+            }
+            signers.insert(operator);
+        }
+        if prev == 0 {
+            return Ok(());
+        }
+        for (operator, v) in self.staking.validators.iter_mut() {
+            if v.status != ValidatorStatus::Candidate || v.bootstrap {
+                continue;
+            }
+            v.presence_expected = v.presence_expected.saturating_add(1);
+            if signers.contains(operator) {
+                v.presence_signed = v.presence_signed.saturating_add(1);
+            }
+        }
+        Ok(())
+    }
+
+    /// Les validateurs à stake de l'ensemble en vigueur présents sur
+    /// l'époque (au moins 97 % de signatures) pèsent-ils plus des 2/3 du
+    /// poids à stake ?
+    fn staked_present_quorum(&self, height: u64) -> bool {
+        let set = self.staking.set_at(height);
+        let (mut present, mut total) = (0u128, 0u128);
+        for (key, power) in &set.members {
+            let Some(v) = self
+                .staking
+                .keys
+                .get(key)
+                .and_then(|o| self.staking.validators.get(o))
+            else {
+                continue;
+            };
+            if v.bootstrap {
+                continue;
+            }
+            total = total.saturating_add(u128::from(*power));
+            let ok = v.epoch_expected > 0
+                && u128::from(v.epoch_signed).saturating_mul(10_000)
+                    >= u128::from(v.epoch_expected)
+                        .saturating_mul(u128::from(MIN_AVAILABILITY_BPS));
+            if ok {
+                present = present.saturating_add(u128::from(*power));
+            }
+        }
+        total > 0 && present.saturating_mul(3) > total.saturating_mul(2)
+    }
+
+    /// Fin d'époque après la phase 1 : démarre la bascule s'il y a assez de
+    /// candidats prêts, ou avance d'une étape si les validateurs à stake ont
+    /// été présents. Sinon, rien ne change (report).
+    fn advance_transition(&mut self, staked_ready: bool) {
+        let next = match self.staking.transition {
+            Transition::Waiting => {
+                let ready = self
+                    .staking
+                    .validators
+                    .values()
+                    .filter(|v| {
+                        v.status == ValidatorStatus::Candidate
+                            && !v.bootstrap
+                            && v.self_stake >= MIN_VALIDATOR_STAKE
+                            && v.presence_ready()
+                    })
+                    .count();
+                (ready >= MIN_READY_CANDIDATES).then_some(Transition::Step(1))
+            }
+            Transition::Step(k) if staked_ready => {
+                let k = k.saturating_add(1);
+                Some(if k >= TRANSITION_STEPS {
+                    Transition::Done
+                } else {
+                    Transition::Step(k)
+                })
+            }
+            Transition::Step(_) | Transition::Done => None,
+        };
+        if let Some(t) = next {
+            self.staking.transition = t;
+            self.staking.dirty = true;
+        }
+    }
+
     /// Met à l'écart les validateurs absents trop longtemps (phase 2 seulement).
     pub(crate) fn jail_absent(&mut self, height: u64) {
         if height <= self.phase_end {
@@ -347,7 +649,9 @@ impl State {
             .iter()
             .filter(|o| {
                 self.staking.validators.get(o).is_some_and(|v| {
-                    v.missed_streak >= ABSENCE_JAIL_BLOCKS && v.status == ValidatorStatus::Candidate
+                    v.missed_streak >= ABSENCE_JAIL_BLOCKS
+                        && v.status == ValidatorStatus::Candidate
+                        && !v.bootstrap
                 })
             })
             .copied()
@@ -448,28 +752,50 @@ impl State {
         let unpaid = pot.checked_sub(paid).ok_or("partage supérieur au pot")?;
         self.supply = self.supply.checked_sub(unpaid).ok_or("dépassement")?;
 
-        // Mise à jour du protocole : plus des 2/3 des actifs prêts pour la suivante.
-        let n = self.staking.active.len();
+        // Mise à jour du protocole : adoptée quand plus des 2/3 du poids de
+        // l'ensemble en vigueur sont prêts pour la suivante (ADR 0006).
+        let set = self.staking.set_at(height);
         let wanted = self.protocol_version.saturating_add(1);
-        let ready = self
-            .staking
-            .active
+        let ready: u128 = set
+            .members
             .iter()
-            .filter(|o| {
+            .filter(|(key, _)| {
                 self.staking
-                    .validators
-                    .get(o)
+                    .keys
+                    .get(key)
+                    .and_then(|o| self.staking.validators.get(o))
                     .is_some_and(|v| v.signaled_version >= wanted)
             })
-            .count();
-        if n > 0 && ready.saturating_mul(3) > n.saturating_mul(2) {
-            self.protocol_version = wanted;
+            .map(|(_, p)| u128::from(*p))
+            .sum();
+        if self.pending_upgrade.is_none() && !set.is_empty() && set.is_quorum(ready) {
+            // Adoptée : elle entre en vigueur après le délai (ADR 0006).
+            let at = self
+                .last_time_ms
+                .saturating_add(crate::state::UPGRADE_DELAY_MS);
+            self.pending_upgrade = Some((wanted, at));
         }
+
+        // Bascule (ADR 0009) : présence des validateurs à stake de l'ensemble
+        // en vigueur, mesurée avant la remise à zéro des compteurs.
+        let staked_ready = self.staked_present_quorum(height);
 
         for v in self.staking.validators.values_mut() {
             v.epoch_signed = 0;
             v.epoch_expected = 0;
             v.jailed_this_epoch = false;
+            if !v.bootstrap {
+                v.presence_history
+                    .push((v.presence_signed, v.presence_expected));
+                if v.presence_history.len() > PRESENCE_EPOCHS {
+                    v.presence_history.remove(0);
+                }
+                v.presence_signed = 0;
+                v.presence_expected = 0;
+            }
+        }
+        if height > self.phase_end && !self.staking.instant_switch {
+            self.advance_transition(staked_ready);
         }
         Ok(())
     }
@@ -523,6 +849,9 @@ impl State {
                         epoch_expected: 0,
                         jailed_this_epoch: false,
                         signaled_version: 0,
+                        presence_signed: 0,
+                        presence_expected: 0,
+                        presence_history: Vec::new(),
                     },
                 );
                 Ok(StakeDebit::None)
@@ -706,10 +1035,10 @@ impl State {
             .verify(&self.chain_id, &keys)
             .map_err(|_| TxError::Malformed("preuve invalide"))?;
         let index = evidence
-            .validator(keys.len())
+            .validator(&keys)
             .ok_or(TxError::Malformed("preuve invalide"))?;
         let key = keys
-            .get(usize::from(index))
+            .key(index)
             .ok_or(TxError::Malformed("preuve invalide"))?;
         let operator = *self
             .staking
@@ -769,5 +1098,67 @@ impl State {
             .values()
             .chain(self.staking.unbonding.values())
             .try_fold(0u64, |acc, v| acc.checked_add(*v))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn powers(p: &[u64]) -> Vec<u64> {
+        let mut set: Vec<(Address, u64)> = p
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (Address::from_bytes([i as u8; 20]), *p))
+            .collect();
+        cap_powers(&mut set);
+        set.into_iter().map(|(_, p)| p).collect()
+    }
+
+    fn max_share(p: &[u64]) -> f64 {
+        let total: u64 = p.iter().sum();
+        *p.iter().max().unwrap() as f64 / total as f64
+    }
+
+    #[test]
+    fn small_sets_get_equal_power() {
+        assert_eq!(powers(&[900, 50, 30, 20]), [1, 1, 1, 1]);
+        assert_eq!(powers(&[5, 4, 3, 2, 1, 1]), [1; 6]);
+    }
+
+    #[test]
+    fn balanced_sets_are_unchanged() {
+        let p = [10_000; 10];
+        assert_eq!(powers(&p), p);
+    }
+
+    #[test]
+    fn whales_are_capped_at_fifteen_percent() {
+        let cases: [&[u64]; 4] = [
+            &[1_000_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000],
+            &[
+                500_000, 400_000, 20_000, 20_000, 20_000, 20_000, 20_000, 20_000,
+            ],
+            &[
+                90, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            ],
+            &[
+                30_000, 25_000, 20_000, 15_000, 10_000, 10_000, 10_000, 10_000, 10_000,
+            ],
+        ];
+        for c in cases {
+            let p = powers(c);
+            assert!(max_share(&p) <= 0.15 + 1e-9, "{c:?} -> {p:?}");
+            // L'ordre est conservé et les petits ne bougent pas.
+            for (a, b) in c.iter().zip(&p) {
+                assert!(b <= a);
+            }
+        }
+        // Deux validateurs au plafond qui tombent laissent plus des 2/3.
+        let p = powers(&[
+            500_000, 400_000, 20_000, 20_000, 20_000, 20_000, 20_000, 20_000,
+        ]);
+        let total: u64 = p.iter().sum();
+        assert!((total - p[0] - p[1]) * 3 > total * 2, "{p:?}");
     }
 }

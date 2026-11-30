@@ -207,9 +207,16 @@ impl MintState {
 
     /// Partage le pot entre les parts de la période, au prorata, puis ajuste
     /// la difficulté. Renvoie les crédits ; le reste de la division reste au pot.
-    pub(crate) fn close_period(&mut self) -> Vec<(Address, Amount)> {
+    /// Clôt la période : partage le pot entre les parts reçues. Sans aucune
+    /// part, le pot est rendu (second élément) : il retourne au réservoir au
+    /// lieu d'être reporté (ADR 0003).
+    pub(crate) fn close_period(&mut self) -> (Vec<(Address, Amount)>, Amount) {
         let mut credits = Vec::with_capacity(self.period_shares.len());
-        if self.period_total > 0 {
+        let mut returned = 0;
+        if self.period_total == 0 {
+            returned = self.pot;
+            self.pot = 0;
+        } else {
             let total = u128::from(self.period_total);
             let pot = u128::from(self.pot);
             let mut paid: Amount = 0;
@@ -229,7 +236,7 @@ impl MintState {
         self.difficulty = next_difficulty(self.difficulty, self.period_total);
         self.period_shares.clear();
         self.period_total = 0;
-        credits
+        (credits, returned)
     }
 }
 

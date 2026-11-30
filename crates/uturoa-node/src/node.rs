@@ -16,8 +16,12 @@ use tokio::sync::{mpsc, watch};
 use tracing::{error, info, warn};
 use uturoa_consensus::guard::Step;
 use uturoa_consensus::{Action, BlockValidator, Engine, Evidence, SignGuard, SignedVote, Timeout};
-use uturoa_core::{Address, Block, CommitCertificate, Hash, Transaction, TxBody, VoteKind, encode};
+use uturoa_core::{
+    Address, Block, CommitCertificate, Hash, Presence, PresenceVote, Transaction, TxBody,
+    ValidatorSet, VoteKind, encode,
+};
 use uturoa_crypto::KeyPair;
+use uturoa_state::staking::ValidatorStatus;
 
 pub struct Shared {
     pub chain: Chain,
@@ -144,8 +148,7 @@ impl Runner {
         self.me = self
             .key
             .as_ref()
-            .and_then(|k| validators.iter().position(|v| *v == k.public_key()))
-            .and_then(|i| u16::try_from(i).ok());
+            .and_then(|k| validators.index_of(&k.public_key()));
         let params = s.chain.state().params.clone();
         self.engine = Engine::new(
             s.chain.state().chain_id.clone(),
@@ -195,6 +198,40 @@ impl Runner {
             };
             self.queue.extend(actions);
         }
+        drop(s);
+        self.sign_presence();
+    }
+
+    /// Candidat inscrit (hors amorçage) : signe le dernier bloc validé comme
+    /// observateur (ADR 0009). La signature est gardée pour le prochain bloc
+    /// et rediffusée jusqu'à la hauteur suivante.
+    fn sign_presence(&mut self) {
+        let Some(key) = self.key.clone() else {
+            return;
+        };
+        let mut guard = lock(&self.shared);
+        let s = &mut *guard;
+        let state = s.chain.state();
+        let height = state.height;
+        let candidate = state
+            .staking()
+            .operator_of(&key.public_key())
+            .and_then(|o| state.staking().validator(&o))
+            .is_some_and(|v| v.status == ValidatorStatus::Candidate && !v.bootstrap);
+        if height == 0 || !candidate {
+            return;
+        }
+        let tip = s.chain.tip_hash();
+        let vote = PresenceVote {
+            height,
+            block_hash: tip,
+            presence: Presence::sign(&key, &state.chain_id, height, &tip),
+        };
+        s.mempool.add_presence(s.chain.state(), &tip, vote.clone());
+        let msg = NetMessage::Presence(vote);
+        s.broadcast(msg.clone());
+        drop(guard);
+        self.remember(msg);
     }
 
     fn remember(&mut self, msg: NetMessage) {
@@ -334,14 +371,15 @@ impl Runner {
             let tip = s.chain.tip_hash();
             let txs = s.mempool.select_txs(s.chain.state(), max_txs);
             let shares = s.mempool.select_shares(s.chain.state(), &tip, max_shares);
-            match s.chain.build_block(round, txs, shares, timestamp) {
+            let presence = s.mempool.select_presence(s.chain.state(), &tip);
+            match s.chain.build_block(round, txs, shares, presence, timestamp) {
                 Ok(b) => b,
                 Err(e) => {
                     // Repli : bloc vide, toujours constructible.
                     warn!("construction du bloc : {e:#} ; bloc vide");
                     match s
                         .chain
-                        .build_block(round, Vec::new(), Vec::new(), timestamp)
+                        .build_block(round, Vec::new(), Vec::new(), Vec::new(), timestamp)
                     {
                         Ok(b) => b,
                         Err(e) => {
@@ -375,6 +413,14 @@ impl Runner {
                             .add_share(s.chain.state(), &tip, share, s.chain.pow());
                     }
                 }
+                NetMessage::Presence(vote) => {
+                    let mut guard = lock(&self.shared);
+                    let s = &mut *guard;
+                    let tip = s.chain.tip_hash();
+                    if s.mempool.add_presence(s.chain.state(), &tip, vote.clone()) {
+                        s.broadcast(NetMessage::Presence(vote));
+                    }
+                }
                 NetMessage::Evidence(evidence) => {
                     let valid = {
                         let s = lock(&self.shared);
@@ -394,6 +440,13 @@ impl Runner {
                         return;
                     }
                     if height < self.engine.height() {
+                        // Précommit tardif du dernier bloc validé : il
+                        // complète le certificat du prochain bloc.
+                        if let NetMessage::Vote(v) = &consensus {
+                            if height.saturating_add(1) == self.engine.height() {
+                                let _ = lock(&self.shared).chain.add_late_precommit(v);
+                            }
+                        }
                         return;
                     }
                     let s = lock(&self.shared);
@@ -483,7 +536,7 @@ pub async fn run(
         Engine::new(
             s.chain.state().chain_id.clone(),
             0,
-            Vec::new(),
+            ValidatorSet::default(),
             None,
             s.chain.state().params.clone(),
         )

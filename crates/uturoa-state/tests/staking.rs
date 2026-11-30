@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use uturoa_consensus::{Evidence, SignedVote};
 use uturoa_core::{
-    Address, CommitCertificate, Hash, Params, PublicKey, SignedTransaction, Transaction, TxBody,
-    UNITS_PER_COIN, ValidatorInfo, Vote, VoteKind, encode,
+    Address, CommitCertificate, Hash, Params, Presence, PublicKey, SignedTransaction, Transaction,
+    TxBody, UNITS_PER_COIN, ValidatorInfo, Vote, VoteKind, encode,
 };
 use uturoa_crypto::{Domain, KeyPair, hash_tagged_parts};
 use uturoa_state::staking::{
@@ -37,6 +37,20 @@ fn info(name: &str) -> ValidatorInfo {
     }
 }
 
+thread_local! {
+    /// Bascule immédiate (par défaut) ou réelle, pour `Net::new`.
+    static INSTANT: std::cell::Cell<bool> = const { std::cell::Cell::new(true) };
+}
+
+/// Réseau d'essai avec la vraie bascule et des époques de `epoch` blocs.
+fn real_net(boot: usize, phase_end: u64, epoch: u64) -> (Net, Vec<KeyPair>) {
+    INSTANT.with(|i| i.set(false));
+    let (mut net, kps) = Net::new(boot, phase_end);
+    INSTANT.with(|i| i.set(true));
+    net.s.set_epoch_blocks_for_tests(epoch);
+    (net, kps)
+}
+
 /// Un réseau d'essai : l'état, les clés connues et les absents.
 struct Net {
     s: State,
@@ -47,6 +61,10 @@ struct Net {
     parent: Hash,
     /// Fait signer un autre bloc que le parent (certificat incohérent).
     commit_hash_override: Option<Hash>,
+    /// Candidats qui signent la présence à chaque bloc.
+    observers: BTreeSet<PublicKey>,
+    /// Présences imposées pour le prochain bloc (cas invalides).
+    presence_override: Option<Vec<Presence>>,
 }
 
 impl Net {
@@ -65,6 +83,11 @@ impl Net {
             .collect();
         let mut s = State::genesis_with_validators(CHAIN, Params::default(), 1, boot);
         s.set_phase_end_for_tests(phase_end);
+        // Bascule immédiate : ces tests portent sur la preuve d'enjeu elle-même.
+        // La bascule conditionnée et progressive a ses propres tests.
+        if INSTANT.with(|i| i.get()) {
+            s.set_instant_switch_for_tests();
+        }
         let mut net = Net {
             s,
             keys: BTreeMap::new(),
@@ -73,6 +96,8 @@ impl Net {
             absent: BTreeSet::new(),
             parent: [0; 32],
             commit_hash_override: None,
+            observers: BTreeSet::new(),
+            presence_override: None,
         };
         for k in &kps {
             net.keys.insert(k.public_key(), k.clone());
@@ -115,6 +140,7 @@ impl Net {
                 block_hash: Some(signed),
             };
             let signatures = set
+                .keys()
                 .iter()
                 .enumerate()
                 .filter(|(_, k)| !self.absent.contains(*k))
@@ -127,6 +153,15 @@ impl Net {
                 signatures,
             }
         });
+        let presence: Vec<Presence> = match self.presence_override.take() {
+            Some(p) => p,
+            None if h >= 2 => self
+                .observers
+                .iter()
+                .map(|k| Presence::sign(&self.keys[k], CHAIN, h - 1, &self.parent))
+                .collect(),
+            None => Vec::new(),
+        };
         let proposer = Address::from_bytes([0xEE; 20]);
         self.s.apply_block(
             &BlockInput {
@@ -137,6 +172,8 @@ impl Net {
                 proposer: &proposer,
                 last_commit: commit.as_ref(),
                 block_bytes: 0,
+                timestamp_ms: h * uturoa_core::TARGET_BLOCK_MS,
+                presence: &presence,
             },
             &NoPow,
         )?;
@@ -227,15 +264,56 @@ fn switch_to_proof_of_stake_at_phase_end() {
     net.run_to(phase_end - 1);
     let boot_keys: BTreeSet<PublicKey> = boot.iter().map(KeyPair::public_key).collect();
     assert_eq!(
-        net.s.next_validators().into_iter().collect::<BTreeSet<_>>(),
+        net.s
+            .next_validators()
+            .keys()
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
         boot_keys
     );
     net.step(&[]).unwrap();
-    let pos: BTreeSet<PublicKey> = net.s.staking().set_at(phase_end + 1).into_iter().collect();
+    let pos: BTreeSet<PublicKey> = net
+        .s
+        .staking()
+        .set_at(phase_end + 1)
+        .keys()
+        .into_iter()
+        .collect();
     let expected: BTreeSet<PublicKey> = stakers.iter().map(KeyPair::public_key).collect();
     assert_eq!(pos, expected);
     assert!(!pos.contains(&small.public_key()));
+    // Phase 1 : poids égaux. Après la bascule, avec 5 validateurs, le
+    // plafond de 15 % est inatteignable : poids égaux aussi.
+    for (_, p) in &net.s.staking().set_at(phase_end).members {
+        assert_eq!(*p, 1);
+    }
+    for (_, p) in &net.s.staking().set_at(phase_end + 1).members {
+        assert_eq!(*p, 1);
+    }
     // Les blocs suivants sont signés par le nouvel ensemble.
+    net.run_to(phase_end + 10);
+}
+
+#[test]
+fn voting_power_follows_stake_under_the_cap() {
+    let phase_end = 30;
+    let (mut net, _) = Net::new(4, phase_end);
+    // Une baleine (200 000 pièces) et 7 validateurs de 10 000 à 10 006.
+    let whale = net.join("baleine", 210_000, 200_000);
+    let small: Vec<KeyPair> = (0..7)
+        .map(|i| net.join(&format!("v{i}"), 20_000 + i, 10_000 + i))
+        .collect();
+    net.run_to(phase_end + 1);
+    let set = net.s.staking().set_at(phase_end + 1);
+    assert_eq!(set.len(), 8);
+    let total = set.total_power();
+    let whale_power = set.power(set.index_of(&whale.public_key()).unwrap());
+    // Plafonnée à 15 % du total, mais toujours la plus lourde.
+    assert!(u128::from(whale_power) * 100 <= total * 15);
+    for k in &small {
+        let p = set.power(set.index_of(&k.public_key()).unwrap());
+        assert!(p >= 10_000 && p < whale_power, "{p}");
+    }
     net.run_to(phase_end + 10);
 }
 
@@ -247,7 +325,7 @@ fn too_few_stakers_keeps_the_bootstrap_set() {
         net.join(&format!("v{i}"), 20_000, 10_000);
     }
     net.run_to(phase_end + 5);
-    let set: BTreeSet<PublicKey> = net.s.next_validators().into_iter().collect();
+    let set: BTreeSet<PublicKey> = net.s.next_validators().keys().into_iter().collect();
     assert_eq!(set, boot.iter().map(KeyPair::public_key).collect());
 }
 
@@ -319,7 +397,21 @@ fn upgrade_activates_when_more_than_two_thirds_signal() {
         net.step(&[sig]).unwrap();
     }
     net.run_to(EPOCH_BLOCKS);
+    // Adoptée en fin d'époque, active 14 jours plus tard (blocs de 12 s).
+    assert_eq!(net.s.protocol_version, 1);
+    let delay_blocks = 14 * 7_200;
+    assert_eq!(
+        net.s.pending_upgrade(),
+        Some((
+            2,
+            (EPOCH_BLOCKS + delay_blocks) * uturoa_core::TARGET_BLOCK_MS
+        ))
+    );
+    net.run_to(EPOCH_BLOCKS + delay_blocks - 1);
+    assert_eq!(net.s.protocol_version, 1);
+    net.step(&[]).unwrap();
     assert_eq!(net.s.protocol_version, 2);
+    assert_eq!(net.s.pending_upgrade(), None);
 }
 
 #[test]
@@ -380,7 +472,12 @@ fn long_absence_jails_after_the_switch_then_unjail() {
     };
     // Retiré de l'ensemble deux blocs plus tard.
     net.run_to(since + 2);
-    assert!(!net.s.next_validators().contains(&vals[0].public_key()));
+    assert!(
+        !net.s
+            .next_validators()
+            .keys()
+            .contains(&vals[0].public_key())
+    );
     // Trop tôt pour revenir.
     let early = net.tx(&vals[0], TxBody::Unjail);
     assert!(
@@ -465,7 +562,11 @@ fn double_signing_is_punished_once() {
     let h = net.s.height;
     let set = net.s.staking().set_at(h);
     let cheater = &vals[2];
-    let idx = set.iter().position(|k| *k == cheater.public_key()).unwrap() as u16;
+    let idx = set
+        .keys()
+        .iter()
+        .position(|k| *k == cheater.public_key())
+        .unwrap() as u16;
     let vote = |hash: Hash| Vote {
         chain_id: CHAIN.into(),
         kind: VoteKind::Prevote,
@@ -519,7 +620,12 @@ fn double_signing_is_punished_once() {
     ));
     // Le tricheur sort de l'ensemble deux blocs plus tard.
     net.run_to(h + 3);
-    assert!(!net.s.next_validators().contains(&cheater.public_key()));
+    assert!(
+        !net.s
+            .next_validators()
+            .keys()
+            .contains(&cheater.public_key())
+    );
 }
 
 #[test]
@@ -581,7 +687,11 @@ fn delegators_of_a_double_signer_lose_one_percent() {
     net.run_to(phase_end + 5);
     let h = net.s.height;
     let set = net.s.staking().set_at(h);
-    let idx = set.iter().position(|k| *k == vals[2].public_key()).unwrap() as u16;
+    let idx = set
+        .keys()
+        .iter()
+        .position(|k| *k == vals[2].public_key())
+        .unwrap() as u16;
     let vote = |hash: Hash| Vote {
         chain_id: CHAIN.into(),
         kind: VoteKind::Precommit,
@@ -617,4 +727,200 @@ fn delegators_of_a_double_signer_lose_one_percent() {
         net.s.balance(&Net::addr(&reporter)),
         UNITS_PER_COIN - fee + slashed / 10
     );
+}
+
+#[test]
+fn presence_makes_candidates_ready_after_three_epochs() {
+    let (mut net, _) = Net::new(4, u64::MAX);
+    let always = net.join("toujours", 20_000, 10_000);
+    let mostly = net.join("presque", 20_000, 10_000);
+    let often = net.join("souvent", 20_000, 10_000);
+    let never = net.join("jamais", 20_000, 10_000);
+    for k in [&always, &mostly, &often] {
+        net.observers.insert(k.public_key());
+    }
+    let start = net.s.height;
+    let end = 4 * EPOCH_BLOCKS;
+    while net.s.height < end {
+        let h = net.s.height + 1;
+        // « presque » manque 2 % des blocs, « souvent » 4 %.
+        let rel = h - start;
+        let toggle = |k: &KeyPair, on: bool, net: &mut Net| {
+            if on {
+                net.observers.insert(k.public_key());
+            } else {
+                net.observers.remove(&k.public_key());
+            }
+        };
+        toggle(&mostly, rel % 50 != 0, &mut net);
+        toggle(&often, rel % 25 != 0, &mut net);
+        net.step(&[]).unwrap();
+    }
+    let ready = |k: &KeyPair, net: &Net| {
+        net.s
+            .staking()
+            .validator(&Net::addr(k))
+            .unwrap()
+            .presence_ready()
+    };
+    assert!(ready(&always, &net));
+    assert!(ready(&mostly, &net));
+    assert!(!ready(&often, &net));
+    assert!(!ready(&never, &net));
+    let v = net.s.staking().validator(&Net::addr(&always)).unwrap();
+    assert_eq!(v.presence_history.len(), 3);
+}
+
+#[test]
+fn invalid_presence_is_refused() {
+    let (mut net, boot) = Net::new(4, u64::MAX);
+    let a = net.join("a", 20_000, 10_000);
+    let b = net.join("b", 20_000, 10_000);
+    net.run_to(5);
+    let h = net.s.height;
+    let parent = net.parent;
+    let sign = |k: &KeyPair, height: u64| Presence::sign(k, CHAIN, height, &parent);
+    let mut sorted = vec![sign(&a, h), sign(&b, h)];
+    sorted.sort_by(|x, y| x.key.cmp(&y.key));
+    let reversed: Vec<Presence> = sorted.iter().rev().cloned().collect();
+    let cases: Vec<Vec<Presence>> = vec![
+        // Non triées.
+        reversed,
+        // En double.
+        vec![sign(&a, h), sign(&a, h)],
+        // Validateur d'amorçage : pas un candidat observateur.
+        vec![sign(&boot[0], h)],
+        // Clé inconnue.
+        vec![sign(&KeyPair::generate(), h)],
+        // Signature d'une autre hauteur.
+        vec![sign(&a, h - 1)],
+    ];
+    for case in cases {
+        let before = net.s.clone();
+        net.presence_override = Some(case);
+        assert!(matches!(net.step(&[]), Err(BlockError::BadPresence(_))));
+        assert_eq!(net.s, before);
+    }
+    net.presence_override = Some(sorted);
+    net.step(&[]).unwrap();
+}
+
+/// Fait entrer `n` candidats observateurs (présents à chaque bloc).
+fn ready_candidates(net: &mut Net, n: usize) -> Vec<KeyPair> {
+    (0..n)
+        .map(|i| {
+            let k = net.join(&format!("c{i}"), 20_000, 10_000 + i as u64);
+            net.observers.insert(k.public_key());
+            k
+        })
+        .collect()
+}
+
+fn poa_share_bps(net: &Net, boot: &[KeyPair]) -> u128 {
+    let set = net.s.next_validators();
+    let poa: u128 = boot
+        .iter()
+        .filter_map(|k| set.index_of(&k.public_key()))
+        .map(|i| u128::from(set.power(i)))
+        .sum();
+    poa * 10_000 / set.total_power()
+}
+
+#[test]
+fn switch_is_postponed_without_seven_ready_candidates() {
+    use uturoa_state::staking::Transition;
+    let epoch = 20;
+    let (mut net, boot) = real_net(4, 40, epoch);
+    let six = ready_candidates(&mut net, 6);
+    // Un septième, inscrit mais jamais présent.
+    let _absent = net.join("absent", 20_000, 10_000);
+    net.run_to(10 * epoch);
+    assert_eq!(net.s.staking().transition(), Transition::Waiting);
+    for k in &six {
+        assert!(
+            net.s
+                .staking()
+                .validator(&Net::addr(k))
+                .unwrap()
+                .presence_ready()
+        );
+    }
+    // Toujours l'ensemble d'amorçage seul.
+    let keys: BTreeSet<PublicKey> = net.s.next_validators().keys().into_iter().collect();
+    let boot_keys: BTreeSet<PublicKey> = boot.iter().map(KeyPair::public_key).collect();
+    assert_eq!(keys, boot_keys);
+    // Pas d'émission pendant le report : la forge retourne au réservoir.
+    let supply = net.s.supply();
+    net.run_to(12 * epoch);
+    assert_eq!(net.s.supply(), supply);
+    assert_eq!(net.s.pending_rewards(), 0);
+}
+
+#[test]
+fn progressive_transition_reaches_proof_of_stake() {
+    use uturoa_state::staking::{TRANSITION_STEPS, Transition};
+    let epoch = 20;
+    let (mut net, boot) = real_net(4, 40, epoch);
+    let stakers = ready_candidates(&mut net, 7);
+    // Présence de 3 époques après la phase : bascule au plus tard à 5 × 20.
+    let mut h = 0;
+    while net.s.staking().transition() == Transition::Waiting {
+        net.step(&[]).unwrap();
+        h += 1;
+        assert!(h < 10 * epoch, "la bascule n'a pas démarré");
+    }
+    assert_eq!(net.s.staking().transition(), Transition::Step(1));
+    net.step(&[]).unwrap();
+    net.step(&[]).unwrap();
+    // Étape 1 : l'amorçage pèse 29/30 du poids.
+    let share = poa_share_bps(&net, &boot);
+    assert!((9_600..=9_700).contains(&share), "{share}");
+    let mut last_share = share;
+    loop {
+        let t = net.s.staking().transition();
+        let target = net.s.height + epoch;
+        net.run_to(target);
+        net.run_to(net.s.height + 2);
+        if t == Transition::Done {
+            break;
+        }
+        let share = poa_share_bps(&net, &boot);
+        assert!(share <= last_share, "la part de l'amorçage doit décroître");
+        last_share = share;
+        assert!(
+            net.s.height < 40 * epoch + 40 * epoch,
+            "transition trop longue"
+        );
+    }
+    // Fin : les validateurs à stake seuls.
+    let keys: BTreeSet<PublicKey> = net.s.next_validators().keys().into_iter().collect();
+    let expected: BTreeSet<PublicKey> = stakers.iter().map(KeyPair::public_key).collect();
+    assert_eq!(keys, expected);
+    assert_eq!(poa_share_bps(&net, &boot), 0);
+    let _ = TRANSITION_STEPS;
+}
+
+#[test]
+fn transition_waits_while_stakers_are_absent() {
+    use uturoa_state::staking::Transition;
+    let epoch = 20;
+    let (mut net, _boot) = real_net(4, 40, epoch);
+    let stakers = ready_candidates(&mut net, 7);
+    while net.s.staking().transition() == Transition::Waiting {
+        net.step(&[]).unwrap();
+    }
+    // Trois validateurs à stake sur sept tombent : la chaîne continue
+    // (l'amorçage pèse encore l'essentiel), mais l'étape n'avance plus.
+    for k in &stakers[..3] {
+        net.absent.insert(k.public_key());
+    }
+    net.run_to(net.s.height + 5 * epoch);
+    assert_eq!(net.s.staking().transition(), Transition::Step(1));
+    // Ils reviennent : la transition reprend.
+    net.absent.clear();
+    net.run_to(net.s.height + 3 * epoch);
+    assert!(matches!(
+        net.s.staking().transition(),
+        Transition::Step(k) if k >= 2
+    ));
 }

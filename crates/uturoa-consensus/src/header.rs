@@ -4,13 +4,6 @@ use thiserror::Error;
 use uturoa_core::BlockHeader;
 use uturoa_core::params::MAX_CLOCK_DRIFT_MS;
 
-/// Proposeur du round `round` à la hauteur `height` : `(height + round) mod n`.
-pub fn proposer_index(height: u64, round: u32, n: usize) -> Option<u16> {
-    let n = u64::try_from(n).ok().filter(|n| *n > 0)?;
-    let index = height.wrapping_add(u64::from(round)).checked_rem(n)?;
-    u16::try_from(index).ok()
-}
-
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum HeaderError {
     #[error("hauteur inattendue")]
@@ -68,13 +61,6 @@ mod tests {
             validators_hash: [0; 32],
             proposer: 0,
         }
-    }
-
-    #[test]
-    fn proposer_rotates() {
-        let p: Vec<u16> = (0..5).map(|r| proposer_index(10, r, 4).unwrap()).collect();
-        assert_eq!(p, [2, 3, 0, 1, 2]);
-        assert_eq!(proposer_index(1, 0, 0), None);
     }
 
     #[test]

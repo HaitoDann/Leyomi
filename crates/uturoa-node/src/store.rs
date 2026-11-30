@@ -64,6 +64,15 @@ impl Store {
         Ok(())
     }
 
+    /// Remplace le certificat d'un bloc déjà enregistré (précommits tardifs).
+    pub fn replace_commit(&self, height: u64, commit: &CommitCertificate) -> Result<()> {
+        let tx = self.db.begin_write()?;
+        tx.open_table(COMMITS)?
+            .insert(height, encode(commit).as_slice())?;
+        tx.commit()?;
+        Ok(())
+    }
+
     pub fn block(&self, height: u64) -> Result<Option<Block>> {
         let tx = self.db.begin_read()?;
         let t = tx.open_table(BLOCKS)?;

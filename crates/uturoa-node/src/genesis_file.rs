@@ -19,14 +19,25 @@ pub struct GenesisFile {
     /// Validateurs d'amorçage de la phase 1.
     pub validators: Vec<GenesisValidator>,
     /// Intervalle minimal entre deux blocs, pour un réseau local accéléré.
-    /// Absent : 12 s. L'émission reste comptée en blocs.
+    /// Absent : 12 s. L'émission est comptée en temps : des blocs plus
+    /// rapides n'émettent pas plus (voir `issuance_speedup`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub block_interval_ms: Option<u64>,
     /// Durée de la phase de frappe en blocs, pour **répéter la bascule** sur un
-    /// réseau d'essai. Absent : 1 314 000 blocs. Ne jamais l'utiliser pour le
-    /// réseau principal.
+    /// réseau d'essai. Absent : 365 jours de temps compté. Ne jamais
+    /// l'utiliser pour le réseau principal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mint_phase_blocks: Option<u64>,
+    /// Accélération du temps compté pour l'émission, pour **répéter la
+    /// bascule** sur un réseau d'essai à blocs rapides. Absent : 1. Ne jamais
+    /// l'utiliser pour le réseau principal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub issuance_speedup: Option<u64>,
+    /// Durée d'une époque en blocs, pour **répéter la bascule** progressive
+    /// (30 époques) sur un réseau d'essai. Absent : 7 200 blocs. Ne jamais
+    /// l'utiliser pour le réseau principal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_blocks: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -91,6 +102,18 @@ impl GenesisFile {
                 bail!("la phase de frappe doit durer au moins un bloc");
             }
             state.set_phase_end_for_tests(blocks);
+        }
+        if let Some(speedup) = self.issuance_speedup {
+            if speedup == 0 {
+                bail!("l'accélération de l'émission doit valoir au moins 1");
+            }
+            state.set_issuance_speedup_for_tests(speedup);
+        }
+        if let Some(blocks) = self.epoch_blocks {
+            if blocks == 0 {
+                bail!("une époque doit durer au moins un bloc");
+            }
+            state.set_epoch_blocks_for_tests(blocks);
         }
         Ok(state)
     }

@@ -26,6 +26,7 @@ pub enum Domain {
     TableKey,
     MintShare,
     Commit,
+    Presence,
 }
 
 impl Domain {
@@ -48,6 +49,7 @@ impl Domain {
             Domain::TableKey => "utu/table/key",
             Domain::MintShare => "utu/mint",
             Domain::Commit => "utu/commit",
+            Domain::Presence => "utu/presence",
         }
     }
 }
@@ -97,7 +99,7 @@ pub fn hash_tagged_parts(domain: Domain, parts: &[&[u8]]) -> Hash {
 mod tests {
     use super::*;
 
-    const ALL: [Domain; 17] = [
+    const ALL: [Domain; 18] = [
         Domain::Address,
         Domain::State,
         Domain::Tx,
@@ -115,6 +117,7 @@ mod tests {
         Domain::TableKey,
         Domain::MintShare,
         Domain::Commit,
+        Domain::Presence,
     ];
 
     /// Vecteur officiel : BLAKE3("abc"). Fige l'algorithme.

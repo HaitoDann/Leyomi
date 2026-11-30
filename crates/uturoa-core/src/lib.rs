@@ -7,18 +7,20 @@ pub mod block;
 pub mod consensus;
 pub mod mint;
 pub mod params;
+pub mod presence;
 pub mod transaction;
 
 pub use account::{Account, MAX_MULTISIG_SIGNERS, Multisig};
 pub use amount::{
-    Amount, BLOCKS_PER_YEAR, FORGE_DIVISOR, MAX_SUPPLY, MELT_PERCENT, MIN_BASE_FEE_PER_BYTE,
-    MIN_RESERVE, MINT_PER_BLOCK, MINT_PHASE_BLOCKS, MINT_PHASE_TOTAL, TARGET_BLOCK_MS,
-    UNITS_PER_COIN, forge_amount,
+    Amount, FORGE_LIFETIME_MS, FORGE_MAX_RATE_PERCENT, MAX_ISSUANCE_GAP_MS, MAX_SUPPLY,
+    MELT_PERCENT, MIN_BASE_FEE_PER_BYTE, MIN_RESERVE, MINT_PHASE_MS, MINT_PHASE_TOTAL, MS_PER_DAY,
+    MS_PER_YEAR, TARGET_BLOCK_MS, UNITS_PER_COIN, forge_amount, mint_amount, mint_schedule,
 };
 pub use block::{Block, BlockHeader};
-pub use consensus::{CommitCertificate, Vote, VoteKind, quorum};
+pub use consensus::{CommitCertificate, ValidatorSet, Vote, VoteKind, quorum};
 pub use mint::MintShare;
 pub use params::Params;
+pub use presence::{MAX_BLOCK_PRESENCE, Presence, PresenceVote};
 pub use transaction::{
     Approval, Authorization, MAX_BATCH_PAYMENTS, MAX_MEMO_BYTES, Payment, SignedTransaction,
     Transaction, TxBody, ValidatorInfo,

@@ -6,7 +6,7 @@
 use borsh::{BorshDeserialize, BorshSerialize};
 use libfuzzer_sys::fuzz_target;
 use uturoa_consensus::Evidence;
-use uturoa_core::{Block, CommitCertificate, MintShare, SignedTransaction};
+use uturoa_core::{Block, CommitCertificate, MintShare, PresenceVote, SignedTransaction};
 use uturoa_node::network::{NetMessage, SyncRequest, SyncResponse};
 use uturoa_state::State;
 
@@ -25,6 +25,7 @@ fuzz_target!(|bytes: &[u8]| {
     canonical::<SignedTransaction>(bytes);
     canonical::<MintShare>(bytes);
     canonical::<Evidence>(bytes);
+    canonical::<PresenceVote>(bytes);
     // Un état (instantané) n'est accepté que par décodage canonique.
     if let Ok(state) = uturoa_core::decode_canonical::<State>(bytes) {
         assert_eq!(borsh::to_vec(&state).unwrap(), bytes);

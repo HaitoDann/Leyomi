@@ -18,19 +18,24 @@
 
 Monnaie minimaliste en Rust : une seule fonction, envoyer de la valeur.
 
-- Blocs de 12 s. **Toute l'émission est comptée en blocs** : changer la durée
-  d'un bloc exige d'ajuster en même temps `MINT_PHASE_BLOCKS`,
-  `MINT_PER_BLOCK` et `FORGE_DIVISOR` (version de protocole).
-- Phase 1 (6 mois, 1 314 000 blocs) : preuve d'autorité et frappe RandomX par
-  parts (`MintShare`), 150 M de pièces partagées tous les 50 blocs.
-- Bascule vers la preuve d'enjeu par simple changement de règle de sélection
-  des validateurs.
-- Phase 2 : preuve d'enjeu avec délégation. Vote à poids égal entre les 21
-  validateurs les mieux classés par stake (10 000 pièces de stake propre au
-  minimum) ; commission sous un plafond déclaré à l'inscription (hausse
-  d'1 point par jour au plus) ; forge partagée chaque jour ;
-  économie « melt & forge » (`forge = réservoir / 89 478 485`, frais
-  80 % fondus et 20 % au proposeur).
+- Vision et décisions fondatrices : `VISION.md` et `docs/adr/`.
+- Blocs de 12 s. **Toute l'émission est comptée en temps** (horodatage des
+  blocs, écart borné à 60 s) : la durée d'un bloc ne change pas le
+  calendrier (ADR 0003).
+- Phase 1 (365 jours de temps compté) : preuve d'autorité et frappe RandomX
+  par parts (`MintShare`), 150 M de pièces au plus, partagées tous les
+  50 blocs ; une période sans part rend sa frappe au réservoir.
+- Bascule vers la preuve d'enjeu **conditionnée et progressive** (ADR 0009) :
+  au moins 7 candidats prêts (présence d'observateur à 97 % sur 3 époques),
+  puis 30 étapes d'une époque où le poids de l'amorçage décroît ; une étape
+  n'avance que si les validateurs à stake sont présents.
+- Phase 2 : preuve d'enjeu avec délégation. Vote **pondéré par le stake**
+  (quorum et proposeur en poids, ADR 0005) entre les 21 validateurs les
+  mieux classés par stake (10 000 pièces de stake propre au minimum) ;
+  commission sous un plafond déclaré à l'inscription (hausse d'1 point par
+  jour au plus) ; forge partagée chaque jour ;
+  économie « melt & forge » (`forge = min(réservoir × Δt / 50 ans,
+  offre × 8 % × Δt / an)`, frais 80 % fondus et 20 % au proposeur).
 - Consensus BFT de type **Tendermint**. Ce n'est pas un algorithme maison :
   ne jamais le présenter comme tel.
 - Aucune prévente, aucune part fondateur, aucune clé d'administration.
@@ -57,7 +62,7 @@ cargo clippy -q --workspace --all-targets -- -D warnings
 cargo test -q --workspace
 cargo deny check                                        # failles et licences
 cargo test -q --release -p uturoa-state --test mint -- --ignored   # parcourt toute la phase de frappe
-cargo test -q --release -p uturoa-node --test bascule -- --ignored # 8 nœuds : frappe, inscription, bascule
+cargo test -q --release -p uturoa-node --test bascule -- --ignored # 11 nœuds : frappe, inscription, transition (~10 min)
 cd fuzz && cargo +nightly fuzz run --target x86_64-unknown-linux-gnu net_message -- -max_total_time=60
 
 # Réseau local
@@ -97,12 +102,17 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
   recalcule la racine de tous les comptes : simple et correct, mais en O(n).
   À remplacer par un arbre de Merkle incrémental et un journal de
   modifications au lot 5 (nœud).
-- Le vote est à poids égal (le moteur compte les validateurs, pas le stake).
-  Passer à un vote pondéré demanderait de modifier le moteur de consensus.
+- Le vote est pondéré : `ValidatorSet` (clés et poids) dans `uturoa-core`.
+  Phase 1 : poids 1 ; phase 2 : stake total en pièces, figé à chaque calcul
+  de l'ensemble, plafonné à 15 % du total (poids égaux sous 7 validateurs,
+  ADR 0010). Une mise à jour adoptée entre en vigueur 14 jours après.
 - `Leave` est définitif : un opérateur parti ne peut pas se réinscrire avec
   la même adresse.
-- Pour répéter la bascule sans 1 314 000 blocs : `mint_phase_blocks` dans la
-  genèse (ou `devnet --mint-phase-blocks`), **réseaux d'essai seulement**.
+- Pour répéter la bascule sans un an de blocs : `mint_phase_blocks`,
+  `issuance_speedup` et `epoch_blocks` dans la genèse (ou
+  `devnet --mint-phase-blocks`), **réseaux d'essai seulement**. Les tests
+  d'état de la preuve d'enjeu utilisent une bascule immédiate
+  (`set_instant_switch_for_tests`) ; la vraie bascule a ses propres tests.
 - Un instantané reçu d'un pair est décodé par `decode_canonical` : le
   fuzzing a montré qu'un état aux tables désordonnées était sinon accepté.
 - RandomX ne peut pas changer de fil d'exécution : `RandomXHasher` le fait
@@ -141,4 +151,4 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
 | 6a | Portefeuille de bureau avec mineur intégré | fait |
 | 6b | Portefeuille mobile | à faire |
 | 7a | Déploiement Proxmox, exercices de panne (guide et test automatique `faults.rs`) | fait |
-| 7b | Fuzzing (nuit et rapide), répétition de la bascule sur 8 nœuds (`bascule.rs`, phase raccourcie par `mint_phase_blocks` en genèse) | fait |
+| 7b | Fuzzing (nuit et rapide), répétition de la bascule sur 11 nœuds (`bascule.rs` : frappe, 7 candidats, transition progressive) | fait |

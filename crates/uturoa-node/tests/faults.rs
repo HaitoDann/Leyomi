@@ -89,6 +89,12 @@ async fn wait_for(nodes: &[&RunningNode], target: u64, limit: Duration) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn chain_survives_one_halts_safely_with_two_and_recovers() {
+    // Journaux des nœuds (réseau compris), affichés seulement en cas d'échec :
+    // indispensables pour diagnostiquer une panne vue uniquement en CI.
+    let _ = tracing_subscriber::fmt()
+        .with_test_writer()
+        .with_env_filter("uturoa_node=debug")
+        .try_init();
     let dir = tempfile::tempdir().unwrap();
     let kps: Vec<KeyPair> = (0..4).map(|_| KeyPair::generate()).collect();
     let genesis = GenesisFile {
@@ -102,6 +108,8 @@ async fn chain_survives_one_halts_safely_with_two_and_recovers() {
             .collect(),
         block_interval_ms: Some(200),
         mint_phase_blocks: None,
+        issuance_speedup: None,
+        epoch_blocks: None,
     };
     let ports: Vec<u16> = (0..4)
         .map(|_| {

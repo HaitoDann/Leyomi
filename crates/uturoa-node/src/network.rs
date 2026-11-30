@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 use uturoa_consensus::{Evidence, SignedProposal, SignedVote};
-use uturoa_core::{Block, CommitCertificate, MintShare, SignedTransaction, encode};
+use uturoa_core::{Block, CommitCertificate, MintShare, PresenceVote, SignedTransaction, encode};
 
 /// Messages relayés par gossip.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
@@ -38,6 +38,7 @@ pub enum NetMessage {
     Txs(Vec<SignedTransaction>) = 0x03,
     Shares(Vec<MintShare>) = 0x04,
     Evidence(Box<Evidence>) = 0x05,
+    Presence(PresenceVote) = 0x06,
 }
 
 /// Enveloppe gossip : le numéro de séquence rend chaque envoi unique, pour

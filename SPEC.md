@@ -53,20 +53,45 @@ frappe), `utu/commit` (certificat du bloc précédent).
   frappe par bloc et le diviseur de forge, sinon le calendrier d'émission
   change.
 - Chaque bloc porte le certificat du bloc précédent (`last_commit`), avec
-  toutes les signatures reçues. Il sert à mesurer la présence des validateurs.
+  toutes les signatures reçues : un nœud continue d'ajouter au certificat
+  stocké les précommits valides arrivés après la décision, jusqu'à la
+  construction du bloc suivant (comme Tendermint). Il sert à mesurer la présence des validateurs.
   Son empreinte `H("utu/commit" ‖ certificat)` est dans l'en-tête
   (`last_commit_hash`, zéros au premier bloc).
-- Contenu d'un bloc : l'en-tête, `last_commit`, les transactions, puis les
-  parts de frappe. `tx_root` est la racine de Merkle des identifiants des
-  transactions puis des parts, dans l'ordre du bloc.
+- Contenu d'un bloc : l'en-tête, `last_commit`, les transactions, les parts
+  de frappe, puis les signatures de présence. `tx_root` est la racine de
+  Merkle des identifiants des transactions, puis des parts, puis des
+  présences (`H("utu/presence" ‖ présence)`), dans l'ordre du bloc.
 
-### 4.1 Vote à poids égal
+### 4.1 Vote pondéré par le stake (ADR 0005)
 
-Le moteur de consensus compte les votes **à poids égal** : chaque validateur
-actif pèse `1 / n`, et le quorum est `⌊2n/3⌋ + 1` validateurs. Le stake sert
-à **sélectionner** les validateurs et à **partager** les récompenses, pas à
-pondérer le vote. Avec au moins 10 validateurs actifs, aucun ne pèse plus de
-10 % du vote.
+Chaque validateur actif a un **poids de vote** :
+
+- phase 1 : 1 pour chaque validateur d'amorçage ;
+- phase 2 : son stake total (propre et délégué) en pièces entières, au moins
+  1. Le poids est figé quand l'ensemble est calculé (à chaque fin d'époque,
+  ou plus tôt si un validateur sort de l'ensemble).
+- **plafond** (ADR 0010) : aucun poids ne dépasse 15 % du total après
+  plafonnement (les plus gros reçoivent tous le même poids
+  `x = 15 × reste / (100 − 15·k)`) ; avec moins de 7 validateurs, poids
+  égaux. Les récompenses restent au prorata du stake réel.
+
+Règles du moteur, toutes comptées **en poids** :
+
+- **quorum** : strictement plus des 2/3 du poids total ;
+- **saut de round** (règle L55) : strictement plus d'un tiers du poids ;
+- **proposeur** du round `r` à la hauteur `h` : on tire
+  `x = ((h + r) × φ mod 2⁶⁴) × poids total / 2⁶⁴`, avec
+  `φ = 0x9E3779B97F4A7C15`, et on prend le validateur dont l'intervalle de
+  poids cumulé contient `x`. La suite est équirépartie : chacun propose en
+  proportion de son poids, sans état ni aléa manipulable.
+
+L'ensemble engagé dans l'en-tête (`validators_hash`) contient les clés **et**
+les poids. Un certificat est valide si ses signataires distincts pèsent
+strictement plus des 2/3 du poids de l'ensemble de sa hauteur.
+
+Grâce au plafond, la panne de deux validateurs au plafond (30 %) laisse le
+quorum atteignable.
 
 Tout changement d'ensemble décidé au bloc `h` prend effet au bloc `h + 2`.
 
@@ -79,13 +104,42 @@ Tout changement d'ensemble décidé au bloc `h` prend effet au bloc `h + 2`.
 
 ### 4.3 Bascule
 
-- Le bloc 1 314 001 (après la fin de la frappe) est le premier validé par
-  l'ensemble à stake. La bascule ne change que la règle de sélection des
-  validateurs.
-- S'il y a moins de 4 candidats éligibles, les validateurs d'amorçage restent
-  en place jusqu'à ce qu'il y en ait assez.
-- Si la répartition du stake est jugée trop concentrée, une version de
-  protocole publiée avant la hauteur prévue peut repousser la bascule.
+**Présence des candidats** (ADR 0009) : chaque candidat inscrit hors
+amorçage signe chaque bloc validé `h` comme observateur :
+`"utu/presence" ‖ borsh((chaîne, h, empreinte))`. Le proposeur du bloc
+`h + 1` inclut ces signatures (au plus 256, triées par clé, sans doublon,
+toutes de candidats et valides, sinon le bloc est refusé). Elles ne comptent
+pas dans le quorum. L'état compte, par candidat et par époque, les blocs
+signés et attendus ; un candidat est **prêt** s'il a signé au moins 97 % des
+blocs des 3 dernières époques closes.
+
+**Bascule conditionnée** : la frappe s'arrête à la fin de la phase 1 quoi
+qu'il arrive. Ensuite, à chaque fin d'époque, la bascule **démarre** si au
+moins **7 candidats** hors amorçage sont prêts (stake propre d'au moins
+10 000 pièces et présence prête). Sinon, l'ensemble d'amorçage continue seul
+et la condition est revérifiée à l'époque suivante. Pendant ce report, la
+forge n'est versée à personne (les validateurs d'amorçage n'ont pas de stake)
+et retourne au réservoir. Si 7 candidats n'arrivent jamais, la chaîne reste
+en preuve d'autorité, sans émission.
+
+**Transition progressive** (30 étapes, une par époque au plus) :
+
+- étape `k` (1 à 29) : l'ensemble est l'union des validateurs d'amorçage et
+  des validateurs à stake retenus (§4.4). Le poids total de l'amorçage vaut
+  `S × (30 − k) / k`, `S` étant le poids des validateurs à stake (plafonné,
+  §4.1), partagé à parts égales : l'amorçage pèse donc `(30 − k) / 30` du
+  total ;
+- à chaque fin d'époque, l'étape avance si les validateurs à stake de
+  l'ensemble en vigueur présents (au moins 97 % de signatures sur l'époque)
+  pèsent plus des 2/3 du poids à stake ; sinon elle attend, sans retour en
+  arrière ;
+- après l'étape 29, la transition est **terminée** : l'ensemble ne contient
+  plus que les validateurs à stake. S'il en reste moins de 4, l'ensemble
+  d'amorçage revient.
+- Les validateurs d'amorçage ne sont jamais mis à l'écart pour absence.
+
+En cas d'échec total, la procédure d'urgence (redémarrage coordonné) est
+décrite dans `docs/BASCULE-URGENCE.md`.
 
 ### 4.4 Phase 2 : preuve d'enjeu
 
@@ -128,9 +182,11 @@ contre l'ensemble de la hauteur de la faute, jusqu'à 21 jours après) :
 - exclusion définitive ; les délégations restantes partent en restitution ;
 - une même preuve n'est sanctionnée qu'une fois.
 
-**Mise à jour du protocole** : à chaque fin d'époque, si plus des 2/3 des
-validateurs actifs ont signalé (`SignalUpgrade`) la version suivante, elle
-devient la version en vigueur.
+**Mise à jour du protocole** : à chaque fin d'époque, si les validateurs de
+l'ensemble en vigueur qui ont signalé (`SignalUpgrade`) la version suivante
+pèsent plus des 2/3 du poids, elle est **adoptée**. Elle entre en vigueur au
+premier bloc dont l'horodatage dépasse celui de l'adoption de **14 jours**
+(ADR 0006). Une seule mise à jour peut être en attente à la fois.
 
 ## 5. Phase 1 : la frappe
 
@@ -156,29 +212,43 @@ devient la version en vigueur.
   `⌊(h − 64) / 2048⌋ × 2048` (0 si négatif). Elle change toutes les
   2 048 blocs (environ 6 h 50), avec 64 blocs de préavis.
 - Au plus 100 parts par bloc (chacune coûte une vérification RandomX).
-- **Quantité frappée** : 150 000 000 pièces sur la phase, soit
-  114 155 251 141 unités par bloc (quantité entière, constante), versées au
-  pot de frappe.
+- **Temps compté** (ADR 0003) : chaque bloc compte l'écart entre son
+  horodatage et celui du bloc précédent, borné à 60 s (rien n'est émis pour
+  une panne) ; le bloc 1 ne compte rien. Les horodatages sont vérifiés par le
+  consensus : croissants, jamais en avance de plus de la dérive tolérée.
+- **Quantité frappée** : 150 000 000 pièces **au plus**, linéairement sur
+  365 jours de temps compté (environ 410 959 pièces par jour, 57 par bloc de
+  12 s). La frappe d'un bloc est la différence du cumul
+  `150 M × min(t, 365 j) / 365 j` : les arrondis ne s'accumulent pas. Elle est
+  versée au pot de frappe.
 - **Partage** : tous les 50 blocs (10 minutes), le pot est réparti entre les
   bénéficiaires des parts de la période, au prorata du nombre de parts. Le
-  reste de la division reste au pot. Sans aucune part, le pot est reporté.
+  reste de la division reste au pot. **Sans aucune part, le pot retourne au
+  réservoir** : personne ne rafle la frappe d'une panne.
   Un paiement de frappe peut créer un compte sous la réserve minimale : il
   rémunère un travail, pas un envoi.
 - **Difficulté** : à chaque fin de période, `difficulté × parts reçues /
   2 000`, bornée entre le quart et le quadruple de la précédente, jamais
   sous 1. Difficulté initiale : 1 000.
-- **Fin de la phase** (bloc 1 314 000) : après le dernier partage, ce qui
-  reste au pot retourne au réservoir. Les parts sont ensuite refusées.
+- **Fin de la phase** : au premier bloc `h` où le temps compté atteint
+  365 jours, le dernier bloc de la phase est fixé à `h + 1` (un bloc de
+  préavis pour l'ensemble de validateurs). À ce bloc, ce qui reste au pot
+  retourne au réservoir. Les parts sont ensuite refusées.
 
 ## 6. Phase 2 : melt & forge
 
+Pour chaque bloc, `Δt` étant le temps compté (§5) :
+
 ```
 réservoir = PLAFOND − offre en circulation
-forge     = réservoir / 89 478 485   (à chaque bloc, division entière)
+forge     = min( réservoir × Δt / 18 262 j ,  offre × 8 % × Δt / 365,25 j )
 melt      = 80 % des frais + unités confisquées → retour au réservoir
 proposeur = 20 % des frais
 ```
 
+- 18 262 jours (50 ans) : durée de vie moyenne du réservoir. Le plafond de
+  8 % par an évite un choc d'inflation à la bascule.
+- L'émission ne dépend pas de la durée d'un bloc.
 - La forge s'accumule pendant une **époque** (7 200 blocs, un jour). À la fin
   de l'époque, elle est partagée entre les validateurs **éligibles** :
   candidats, jamais mis à l'écart pendant l'époque, stake propre d'au moins
@@ -192,15 +262,15 @@ proposeur = 20 % des frais
 - Le plafond ne peut jamais être dépassé : la forge est toujours inférieure au
   réservoir.
 
-Le diviseur vaut 2^29 / 6 : environ 9,5 pièces par bloc à la bascule.
-
 Ordres de grandeur (150 M en circulation à la bascule, sans usage) :
 
 | Années après la bascule | Inflation annuelle |
 |---|---|
-| 1 | environ 16 % |
-| 10 | environ 5 % |
-| 18 | la moitié du plafond est en circulation |
+| 1 à 3 | 8 % (plafond) |
+| 5 | environ 7,0 % |
+| 10 | environ 4,8 % |
+| 20 | environ 2,7 % |
+| 50 | environ 0,9 % |
 
 Avec de l'usage, le melt recharge le réservoir. L'offre se stabilise là où la
 forge égale le melt : plus la monnaie est utilisée, plus l'offre d'équilibre

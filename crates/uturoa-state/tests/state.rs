@@ -5,12 +5,12 @@
 )]
 
 use uturoa_core::{
-    Address, Authorization, MAX_SUPPLY, MIN_BASE_FEE_PER_BYTE, MIN_RESERVE, MINT_PER_BLOCK,
-    MINT_PHASE_BLOCKS, Multisig, Params, Payment, SignedTransaction, Transaction, TxBody,
-    UNITS_PER_COIN, encode, forge_amount,
+    Address, Authorization, MAX_ISSUANCE_GAP_MS, MAX_SUPPLY, MIN_BASE_FEE_PER_BYTE, MIN_RESERVE,
+    MINT_PHASE_TOTAL, MS_PER_DAY, Multisig, Params, Payment, SignedTransaction, TARGET_BLOCK_MS,
+    Transaction, TxBody, UNITS_PER_COIN, encode, forge_amount, mint_amount, mint_schedule,
 };
 use uturoa_crypto::KeyPair;
-use uturoa_state::{BlockError, BlockInput, PowHasher, State, TxError, block_issuance};
+use uturoa_state::{BlockError, BlockInput, PowHasher, State, TxError, counted_ms};
 
 const CHAIN: &str = "utu-test";
 
@@ -36,6 +36,8 @@ fn block<'a>(
         proposer,
         last_commit: None,
         block_bytes: bytes,
+        timestamp_ms: height * TARGET_BLOCK_MS,
+        presence: &[],
     }
 }
 
@@ -357,7 +359,10 @@ fn blocks_are_atomic_and_issue_units() {
     s.apply_block(&block(1, &[good], &p, encode(&()).len() as u64), &FakePow)
         .unwrap();
     assert_eq!(s.height, 1);
-    assert_eq!(s.mint().pot(), MINT_PER_BLOCK);
+    // Le premier bloc ne compte aucun temps ; le suivant compte 12 s.
+    assert_eq!(s.mint().pot(), 0);
+    s.apply_block(&block(2, &[], &p, 0), &FakePow).unwrap();
+    assert_eq!(s.mint().pot(), mint_amount(0, TARGET_BLOCK_MS));
     assert_eq!(s.pending_rewards(), 0);
     assert!(s.check_invariant());
 }
@@ -379,22 +384,34 @@ fn base_fee_follows_block_fullness() {
 }
 
 #[test]
-fn issuance_switches_from_mint_to_forge_and_respects_cap() {
-    assert_eq!(block_issuance(1, 0), MINT_PER_BLOCK);
-    assert_eq!(block_issuance(MINT_PHASE_BLOCKS, 0), MINT_PER_BLOCK);
-    let after = MINT_PER_BLOCK * MINT_PHASE_BLOCKS;
-    assert_eq!(
-        block_issuance(MINT_PHASE_BLOCKS + 1, after),
-        forge_amount(after)
-    );
-    // Environ 9,5 pièces par bloc juste après la bascule.
-    let f = forge_amount(after);
+fn issuance_is_counted_in_time_and_respects_cap() {
+    // Temps compté : écart borné, rien au premier bloc ni à rebours.
+    assert_eq!(counted_ms(0, 1_000_000), 0);
+    assert_eq!(counted_ms(1_000, 13_000), 12_000);
+    assert_eq!(counted_ms(1_000, 10 * MS_PER_DAY), MAX_ISSUANCE_GAP_MS);
+    assert_eq!(counted_ms(13_000, 1_000), 0);
+    // Environ 57 pièces de frappe par bloc de 12 s.
+    let m = mint_amount(0, TARGET_BLOCK_MS);
+    assert_eq!(m / UNITS_PER_COIN, 57);
+    // Juste après la bascule : plafond de 8 % par an, environ 4,56 pièces par bloc.
+    let f = forge_amount(MINT_PHASE_TOTAL, TARGET_BLOCK_MS);
     assert!(
-        f > 949 * UNITS_PER_COIN / 100 && f < 950 * UNITS_PER_COIN / 100,
+        f > 455 * UNITS_PER_COIN / 100 && f < 457 * UNITS_PER_COIN / 100,
         "{f}"
     );
-    assert_eq!(block_issuance(1, MAX_SUPPLY - 5), 5);
-    assert_eq!(block_issuance(MINT_PHASE_BLOCKS + 1, MAX_SUPPLY), 0);
+    assert_eq!(forge_amount(MAX_SUPPLY, TARGET_BLOCK_MS), 0);
+    assert_eq!(mint_schedule(u64::MAX), MINT_PHASE_TOTAL);
+}
+
+#[test]
+fn a_halted_chain_issues_nothing_for_the_gap() {
+    let mut s = State::genesis(CHAIN, Params::default());
+    let p = Address::from_bytes([9; 20]);
+    s.apply_block(&block(1, &[], &p, 0), &FakePow).unwrap();
+    let mut late = block(2, &[], &p, 0);
+    late.timestamp_ms = 10 * MS_PER_DAY;
+    s.apply_block(&late, &FakePow).unwrap();
+    assert_eq!(s.mint().pot(), mint_amount(0, MAX_ISSUANCE_GAP_MS));
 }
 
 #[test]

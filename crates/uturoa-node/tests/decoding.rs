@@ -50,6 +50,7 @@ fn check_all(bytes: &[u8]) {
     canonical::<Block>(bytes);
     canonical::<CommitCertificate>(bytes);
     canonical::<MintShare>(bytes);
+    canonical::<uturoa_core::PresenceVote>(bytes);
     if let Ok(s) = uturoa_core::decode_canonical::<State>(bytes) {
         assert_eq!(borsh::to_vec(&s).unwrap(), bytes);
     }
@@ -122,6 +123,7 @@ fn seeds() -> Vec<Vec<u8>> {
         }),
         txs: vec![tx.clone()],
         mint_shares: vec![share.clone()],
+        presence: vec![uturoa_core::Presence::sign(&kp, "utu-test", 7, &[9; 32])],
     };
     let mut state = State::genesis_with_validators(
         "utu-test",
@@ -141,6 +143,11 @@ fn seeds() -> Vec<Vec<u8>> {
     vec![
         encode(&NetMessage::Txs(vec![tx])),
         encode(&NetMessage::Shares(vec![share])),
+        encode(&NetMessage::Presence(uturoa_core::PresenceVote {
+            height: 7,
+            block_hash: [9; 32],
+            presence: uturoa_core::Presence::sign(&kp, "utu-test", 7, &[9; 32]),
+        })),
         encode(&block),
         encode(&SyncResponse::Blocks(vec![])),
         encode(&state),
@@ -151,9 +158,24 @@ fn seeds() -> Vec<Vec<u8>> {
 /// trouvé par le fuzzing).
 #[test]
 fn non_canonical_state_is_refused() {
-    let b = include_bytes!("data/etat-non-canonique.bin");
-    assert!(borsh::from_slice::<State>(b).is_ok());
-    assert!(uturoa_core::decode_canonical::<State>(b).is_err());
+    // Deux comptes de même forme ; on inverse leurs entrées dans l'encodage.
+    let mut state = State::genesis("utu-test", Params::default());
+    let (a, b) = (
+        Address::from_bytes([0xA1; 20]),
+        Address::from_bytes([0xB2; 20]),
+    );
+    state.credit_for_tests(&a, UNITS_PER_COIN);
+    state.credit_for_tests(&b, UNITS_PER_COIN);
+    let mut bytes = encode(&state);
+    assert!(uturoa_core::decode_canonical::<State>(&bytes).is_ok());
+    let find = |needle: &[u8]| bytes.windows(20).position(|w| w == needle).unwrap();
+    let (pa, pb) = (find(&[0xA1; 20]), find(&[0xB2; 20]));
+    let len = pb - pa;
+    let (first, second) = (bytes[pa..pb].to_vec(), bytes[pb..pb + len].to_vec());
+    bytes[pa..pa + len].copy_from_slice(&second);
+    bytes[pb..pb + len].copy_from_slice(&first);
+    assert!(borsh::from_slice::<State>(&bytes).is_ok());
+    assert!(uturoa_core::decode_canonical::<State>(&bytes).is_err());
 }
 
 #[test]

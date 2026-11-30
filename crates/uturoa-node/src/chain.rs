@@ -5,10 +5,10 @@ use crate::genesis_file::GenesisFile;
 use crate::store::Store;
 use anyhow::{Context, Result, anyhow, bail};
 use std::path::Path;
-use uturoa_consensus::{check_header_link, proposer_index};
+use uturoa_consensus::{SignedVote, check_header_link};
 use uturoa_core::{
-    Address, Block, BlockHeader, CommitCertificate, Hash, MintShare, PublicKey, SignedTransaction,
-    encode,
+    Address, Block, BlockHeader, CommitCertificate, Hash, MintShare, Presence, SignedTransaction,
+    ValidatorSet, VoteKind, encode,
 };
 use uturoa_crypto::{Domain, hash_tagged};
 use uturoa_state::{BlockInput, PowHasher, State};
@@ -16,9 +16,10 @@ use uturoa_state::{BlockInput, PowHasher, State};
 /// Un instantané d'état est enregistré tous les `SNAPSHOT_INTERVAL` blocs.
 pub const SNAPSHOT_INTERVAL: u64 = 1_000;
 
-/// Empreinte d'un ensemble de validateurs, engagée dans l'en-tête.
-pub fn validators_hash(keys: &[PublicKey]) -> Hash {
-    hash_tagged(Domain::Validators, &encode(&keys.to_vec()))
+/// Empreinte d'un ensemble de validateurs (clés et poids), engagée dans
+/// l'en-tête.
+pub fn validators_hash(set: &ValidatorSet) -> Hash {
+    hash_tagged(Domain::Validators, &encode(set))
 }
 
 /// Empreinte du bloc entier (en-tête et contenu).
@@ -115,7 +116,7 @@ impl Chain {
     }
 
     /// Validateurs du prochain bloc, dans l'ordre du consensus.
-    pub fn next_validators(&self) -> Vec<PublicKey> {
+    pub fn next_validators(&self) -> ValidatorSet {
         self.state.next_validators()
     }
 
@@ -129,7 +130,7 @@ impl Chain {
 
     fn proposer_address(&self, index: u16) -> Address {
         self.next_validators()
-            .get(usize::from(index))
+            .key(index)
             .and_then(|k| self.state.staking().operator_of(k))
             .unwrap_or(Address::from_bytes([0; 20]))
     }
@@ -140,14 +141,17 @@ impl Chain {
         round: u32,
         txs: Vec<SignedTransaction>,
         shares: Vec<MintShare>,
+        presence: Vec<Presence>,
         timestamp_ms: u64,
     ) -> Result<Block> {
         let height = self.state.height.saturating_add(1);
-        let n = self.next_validators().len();
-        let proposer = if n == 0 {
+        let validators = self.next_validators();
+        let proposer = if validators.is_empty() {
             0
         } else {
-            proposer_index(height, round, n).ok_or_else(|| anyhow!("pas de proposeur"))?
+            validators
+                .proposer(height, round)
+                .ok_or_else(|| anyhow!("pas de proposeur"))?
         };
         let mut block = Block {
             header: BlockHeader {
@@ -165,6 +169,7 @@ impl Chain {
             last_commit: self.last_commit()?,
             txs,
             mint_shares: shares,
+            presence,
         };
         block.header.tx_root = block.compute_tx_root();
         block.header.last_commit_hash = block.compute_last_commit_hash();
@@ -193,6 +198,8 @@ impl Chain {
                 proposer: &proposer,
                 last_commit: block.last_commit.as_ref(),
                 block_bytes: bytes,
+                timestamp_ms: block.header.timestamp,
+                presence: &block.presence,
             },
             self.pow.as_ref(),
         )
@@ -326,6 +333,46 @@ impl Chain {
         self.state = state;
         self.last_header = Some(block.header);
         Ok(())
+    }
+
+    /// Précommit arrivé après la décision du dernier bloc validé : s'il est
+    /// valide et nouveau, il est ajouté au certificat stocké, inclus dans le
+    /// bloc suivant (`last_commit`). Sans cela, un validateur plus lent que
+    /// le quorum serait compté absent (présence, récompenses, bascule),
+    /// comme le fait aussi Tendermint.
+    pub fn add_late_precommit(&mut self, sv: &SignedVote) -> Result<bool> {
+        let h = self.state.height;
+        let v = &sv.vote;
+        if h == 0 || v.height != h || v.kind != VoteKind::Precommit {
+            return Ok(false);
+        }
+        let Some(mut commit) = self.store.commit(h)? else {
+            return Ok(false);
+        };
+        if v.chain_id != self.state.chain_id
+            || v.round != commit.round
+            || v.block_hash != Some(commit.block_hash)
+            || commit.signatures.iter().any(|(i, _)| *i == sv.validator)
+        {
+            return Ok(false);
+        }
+        let set = self.state.staking().set_at(h);
+        let Some(key) = set.key(sv.validator) else {
+            return Ok(false);
+        };
+        if !sv.verify(key) {
+            return Ok(false);
+        }
+        let at = commit
+            .signatures
+            .iter()
+            .position(|(i, _)| *i > sv.validator)
+            .unwrap_or(commit.signatures.len());
+        commit
+            .signatures
+            .insert(at, (sv.validator, sv.signature.clone()));
+        self.store.replace_commit(h, &commit)?;
+        Ok(true)
     }
 
     /// Valide définitivement un bloc, avec le certificat qui le prouve.
