@@ -4,7 +4,7 @@
     clippy::indexing_slicing
 )]
 
-use uturoa_core::{Address, Hash, MINT_PER_BLOCK, MINT_PHASE_BLOCKS, MintShare, Params};
+use uturoa_core::{Address, Hash, MintShare, Params, TARGET_BLOCK_MS, mint_schedule};
 use uturoa_crypto::{Domain, hash_tagged_parts};
 use uturoa_state::mint::{MINT_ANCHOR_WINDOW, MINT_PERIOD};
 use uturoa_state::{BlockError, BlockInput, PowHasher, ShareError, State, meets_target};
@@ -34,6 +34,7 @@ fn apply(s: &mut State, height: u64, shares: &[MintShare]) -> Result<(), BlockEr
             proposer: &proposer,
             last_commit: None,
             block_bytes: 0,
+            timestamp_ms: height * TARGET_BLOCK_MS,
         },
         &FakePow,
     )
@@ -57,6 +58,11 @@ fn mine(s: &State, height: u64, anchor: u64, who: Address, start: u64) -> MintSh
         share.nonce += 1;
     }
     share
+}
+
+/// Frappe cumulée jusqu'au bloc `height` (le bloc 1 ne compte aucun temps).
+fn minted_until(height: u64) -> u64 {
+    mint_schedule((height - 1) * TARGET_BLOCK_MS)
 }
 
 fn fresh(difficulty: u64) -> State {
@@ -84,7 +90,7 @@ fn shares_are_paid_pro_rata_at_period_end() {
     for h in 3..=MINT_PERIOD {
         apply(&mut s, h, &[]).unwrap();
     }
-    let pot = MINT_PER_BLOCK * MINT_PERIOD;
+    let pot = minted_until(MINT_PERIOD);
     assert_eq!(s.balance(&alice), pot * 3 / 4);
     assert_eq!(s.balance(&bob), pot / 4);
     assert_eq!(s.mint().period_total(), 0);
@@ -93,12 +99,14 @@ fn shares_are_paid_pro_rata_at_period_end() {
 }
 
 #[test]
-fn pot_carries_over_when_nobody_mines() {
+fn mint_returns_to_the_reservoir_when_nobody_mines() {
     let mut s = fresh(1);
     for h in 2..=MINT_PERIOD {
         apply(&mut s, h, &[]).unwrap();
     }
-    assert_eq!(s.mint().pot(), MINT_PER_BLOCK * MINT_PERIOD);
+    // Période sans part : rien n'est reporté, l'offre n'a pas bougé.
+    assert_eq!(s.mint().pot(), 0);
+    assert_eq!(s.supply(), 0);
     // Personne n'a frappé : la difficulté ne descend pas sous 1.
     assert_eq!(s.mint().difficulty, 1);
     let who = Address::from_bytes([1; 20]);
@@ -108,7 +116,12 @@ fn pot_carries_over_when_nobody_mines() {
     for h in MINT_PERIOD + 2..=2 * MINT_PERIOD {
         apply(&mut s, h, &[]).unwrap();
     }
-    assert_eq!(s.balance(&who), MINT_PER_BLOCK * 2 * MINT_PERIOD);
+    // Le mineur ne reçoit que la frappe de sa propre période.
+    assert_eq!(
+        s.balance(&who),
+        minted_until(2 * MINT_PERIOD) - minted_until(MINT_PERIOD)
+    );
+    assert!(s.check_invariant());
 }
 
 #[test]
@@ -240,17 +253,21 @@ fn difficulty_adjusts_each_period() {
     assert_eq!(s.mint().difficulty, 10 / 4);
 }
 
-/// Parcourt toute la phase de frappe (1 314 000 blocs) : lent en debug.
+/// Parcourt toute la phase de frappe (un an de blocs de 12 s) : lent en debug.
 #[test]
 #[ignore = "long : cargo test -- --ignored"]
 fn unshared_mint_returns_to_the_reservoir_and_shares_stop() {
     let mut s = fresh(1);
-    for h in 2..=MINT_PHASE_BLOCKS {
+    let mut h = 1;
+    while h != s.phase_end() {
+        h += 1;
         apply(&mut s, h, &[]).unwrap();
     }
+    // Un an de fonctionnement, plus un bloc de préavis.
+    assert_eq!(h, 365 * 24 * 300 + 2);
     assert_eq!(s.mint().pot(), 0);
     assert_eq!(s.supply(), 0);
-    let h = MINT_PHASE_BLOCKS + 1;
+    let h = h + 1;
     let sh = mine(&s, h, h - 1, Address::from_bytes([1; 20]), 0);
     assert!(matches!(
         apply(&mut s, h, &[sh]),
@@ -260,5 +277,6 @@ fn unshared_mint_returns_to_the_reservoir_and_shares_stop() {
         })
     ));
     apply(&mut s, h, &[]).unwrap();
-    assert!(s.pending_rewards() > 0);
+    // Rien n'a été frappé : la forge, plafonnée à 8 % de l'offre, reste nulle.
+    assert_eq!(s.pending_rewards(), 0);
 }

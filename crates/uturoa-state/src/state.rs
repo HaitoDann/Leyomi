@@ -7,9 +7,9 @@ use std::collections::BTreeMap;
 use thiserror::Error;
 use uturoa_core::{
     Account, Address, Amount, Authorization, CommitCertificate, CoreError, Hash,
-    MAX_BATCH_PAYMENTS, MAX_SUPPLY, MIN_BASE_FEE_PER_BYTE, MIN_RESERVE, MINT_PER_BLOCK,
-    MINT_PHASE_BLOCKS, MintShare, Params, PublicKey, SignedTransaction, TxBody, ValidatorInfo,
-    encode, forge_amount,
+    MAX_BATCH_PAYMENTS, MAX_ISSUANCE_GAP_MS, MAX_SUPPLY, MIN_BASE_FEE_PER_BYTE, MIN_RESERVE,
+    MINT_PHASE_MS, MintShare, Params, PublicKey, SignedTransaction, TxBody, ValidatorInfo, encode,
+    forge_amount, mint_amount,
 };
 use uturoa_crypto::{Domain, hash_tagged, merkle_root};
 
@@ -65,6 +65,10 @@ pub struct BlockInput<'a> {
     pub last_commit: Option<&'a CommitCertificate>,
     /// Taille encodée du bloc, pour le frais de base suivant.
     pub block_bytes: u64,
+    /// Horodatage du bloc (ms), vérifié par le consensus : croissant et
+    /// jamais en avance de plus de la dérive tolérée sur l'horloge des
+    /// validateurs. L'émission est comptée sur ce temps (ADR 0003).
+    pub timestamp_ms: u64,
 }
 
 impl From<CoreError> for TxError {
@@ -93,25 +97,28 @@ pub struct State {
     /// Validateurs et délégations.
     pub(crate) staking: Staking,
     /// Dernier bloc de la phase 1 ; la preuve d'enjeu commence au suivant.
+    /// `u64::MAX` tant que la durée de la phase n'est pas écoulée.
     pub(crate) phase_end: u64,
+    /// Horodatage du dernier bloc appliqué (0 : genèse).
+    pub(crate) last_time_ms: u64,
+    /// Temps de fonctionnement compté pour la frappe (ms).
+    pub(crate) mint_elapsed_ms: u64,
+    /// Accélération du temps compté : 1 sur tout vrai réseau ; plus sur un
+    /// réseau d'essai à blocs rapides, pour répéter la bascule.
+    pub(crate) issuance_speedup: u64,
     /// Frais de base par octet pour le prochain bloc.
     pub(crate) base_fee_per_byte: Amount,
 }
 
-/// Unités émises par le bloc `height`, `supply` étant l'offre avant le bloc :
-/// la frappe pendant la phase 1, la forge ensuite. Jamais au-delà du plafond.
-pub fn block_issuance(height: u64, supply: Amount) -> Amount {
-    issuance(height, supply, MINT_PHASE_BLOCKS)
-}
-
-fn issuance(height: u64, supply: Amount, phase_end: u64) -> Amount {
-    let room = MAX_SUPPLY.saturating_sub(supply);
-    let amount = if height <= phase_end {
-        MINT_PER_BLOCK
-    } else {
-        forge_amount(supply)
-    };
-    amount.min(room)
+/// Temps compté pour un bloc : l'écart avec le bloc précédent, borné par
+/// [`MAX_ISSUANCE_GAP_MS`]. Le premier bloc ne compte rien.
+pub fn counted_ms(last_time_ms: u64, timestamp_ms: u64) -> u64 {
+    if last_time_ms == 0 {
+        return 0;
+    }
+    timestamp_ms
+        .saturating_sub(last_time_ms)
+        .min(MAX_ISSUANCE_GAP_MS)
 }
 
 impl State {
@@ -146,18 +153,34 @@ impl State {
             pending_rewards: 0,
             mint: MintState::new(difficulty),
             staking: Staking::default(),
-            phase_end: MINT_PHASE_BLOCKS,
+            phase_end: u64::MAX,
+            last_time_ms: 0,
+            mint_elapsed_ms: 0,
+            issuance_speedup: 1,
             base_fee_per_byte: MIN_BASE_FEE_PER_BYTE,
         };
         state.add_bootstrap(bootstrap);
         state
     }
 
-    /// Raccourcit la phase 1, pour tester la bascule sans 1 314 000 blocs.
+    /// Fixe le dernier bloc de la phase 1, pour tester la bascule sans un an
+    /// de blocs.
     /// Jamais utilisé par le protocole.
     #[doc(hidden)]
     pub fn set_phase_end_for_tests(&mut self, phase_end: u64) {
         self.phase_end = phase_end;
+    }
+
+    /// Accélère le temps compté pour l'émission (réseaux d'essai seulement).
+    /// Jamais utilisé par le protocole.
+    #[doc(hidden)]
+    pub fn set_issuance_speedup_for_tests(&mut self, speedup: u64) {
+        self.issuance_speedup = speedup.max(1);
+    }
+
+    /// Dernier bloc de la phase 1 (`u64::MAX` tant qu'il n'est pas connu).
+    pub fn phase_end(&self) -> u64 {
+        self.phase_end
     }
 
     pub fn staking(&self) -> &Staking {
@@ -231,6 +254,9 @@ impl State {
             &self.mint,
             &self.staking,
             self.phase_end,
+            self.last_time_ms,
+            self.mint_elapsed_ms,
+            self.issuance_speedup,
             merkle_root(&leaves),
         );
         hash_tagged(Domain::State, &encode(&globals))
@@ -260,20 +286,32 @@ impl State {
         }
         next.apply_shares(height, block.shares, pow)?;
 
-        // Émission : frappe (au pot) pendant la phase 1, forge ensuite.
-        let issued = issuance(height, next.supply, next.phase_end);
-        next.supply = next
-            .supply
-            .checked_add(issued)
-            .ok_or(BlockError::Invariant)?;
+        // Émission comptée en temps : frappe (au pot) pendant la phase 1,
+        // forge ensuite.
+        let delta =
+            counted_ms(next.last_time_ms, block.timestamp_ms).saturating_mul(next.issuance_speedup);
+        next.last_time_ms = next.last_time_ms.max(block.timestamp_ms);
+        let room = MAX_SUPPLY.saturating_sub(next.supply);
         if height <= next.phase_end {
+            let issued = mint_amount(next.mint_elapsed_ms, delta).min(room);
+            next.mint_elapsed_ms = next.mint_elapsed_ms.saturating_add(delta);
+            next.supply = next
+                .supply
+                .checked_add(issued)
+                .ok_or(BlockError::Invariant)?;
             next.mint.pot = next
                 .mint
                 .pot
                 .checked_add(issued)
                 .ok_or(BlockError::Invariant)?;
             if height.checked_rem(MINT_PERIOD) == Some(0) {
-                for (address, amount) in next.mint.close_period() {
+                let (credits, returned) = next.mint.close_period();
+                // Période sans part : la frappe retourne au réservoir.
+                next.supply = next
+                    .supply
+                    .checked_sub(returned)
+                    .ok_or(BlockError::Invariant)?;
+                for (address, amount) in credits {
                     let a = next.accounts.entry(address).or_default();
                     a.balance = a.balance.checked_add(amount).ok_or(BlockError::Invariant)?;
                 }
@@ -285,8 +323,17 @@ impl State {
                     .checked_sub(next.mint.pot)
                     .ok_or(BlockError::Invariant)?;
                 next.mint.pot = 0;
+            } else if next.phase_end == u64::MAX && next.mint_elapsed_ms >= MINT_PHASE_MS {
+                // Durée écoulée : le bloc suivant est le dernier de la phase,
+                // ce qui laisse un bloc d'avance pour préparer l'ensemble.
+                next.phase_end = height.saturating_add(1);
             }
         } else {
+            let issued = forge_amount(next.supply, delta).min(room);
+            next.supply = next
+                .supply
+                .checked_add(issued)
+                .ok_or(BlockError::Invariant)?;
             next.pending_rewards = next
                 .pending_rewards
                 .checked_add(issued)

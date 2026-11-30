@@ -3,7 +3,7 @@
 //! Bout à bout : une part minée avec le vrai RandomX est acceptée par l'état,
 //! puis payée à la fin de la période.
 
-use uturoa_core::{Address, MINT_PER_BLOCK, MintShare, Params};
+use uturoa_core::{Address, MintShare, Params, TARGET_BLOCK_MS, mint_schedule};
 use uturoa_crypto::{Domain, hash_tagged_parts};
 use uturoa_pow::{RandomXHasher, mine};
 use uturoa_state::mint::MINT_PERIOD;
@@ -26,6 +26,7 @@ fn real_randomx_share_is_accepted_and_paid() {
                 proposer: &proposer,
                 last_commit: None,
                 block_bytes: 0,
+                timestamp_ms: h * uturoa_core::TARGET_BLOCK_MS,
             },
             &pow,
         )
@@ -44,5 +45,8 @@ fn real_randomx_share_is_accepted_and_paid() {
     for h in 3..=MINT_PERIOD {
         apply(&mut s, h, &[]).unwrap();
     }
-    assert_eq!(s.balance(&miner), MINT_PER_BLOCK * MINT_PERIOD);
+    assert_eq!(
+        s.balance(&miner),
+        mint_schedule((MINT_PERIOD - 1) * TARGET_BLOCK_MS)
+    );
 }

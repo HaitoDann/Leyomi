@@ -167,6 +167,7 @@ fn main() -> Result<()> {
                 validators: entries,
                 block_interval_ms,
                 mint_phase_blocks,
+                issuance_speedup: None,
             };
             let path = dir.join("genesis.json");
             genesis.save(&path)?;

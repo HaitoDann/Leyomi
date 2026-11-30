@@ -36,6 +36,7 @@ fn setup(n: usize) -> (GenesisFile, Vec<KeyPair>) {
             .collect(),
         block_interval_ms: None,
         mint_phase_blocks: None,
+        issuance_speedup: None,
     };
     (genesis, kps)
 }

@@ -18,19 +18,21 @@
 
 Monnaie minimaliste en Rust : une seule fonction, envoyer de la valeur.
 
-- Blocs de 12 s. **Toute l'émission est comptée en blocs** : changer la durée
-  d'un bloc exige d'ajuster en même temps `MINT_PHASE_BLOCKS`,
-  `MINT_PER_BLOCK` et `FORGE_DIVISOR` (version de protocole).
-- Phase 1 (6 mois, 1 314 000 blocs) : preuve d'autorité et frappe RandomX par
-  parts (`MintShare`), 150 M de pièces partagées tous les 50 blocs.
+- Vision et décisions fondatrices : `VISION.md` et `docs/adr/`.
+- Blocs de 12 s. **Toute l'émission est comptée en temps** (horodatage des
+  blocs, écart borné à 60 s) : la durée d'un bloc ne change pas le
+  calendrier (ADR 0003).
+- Phase 1 (365 jours de temps compté) : preuve d'autorité et frappe RandomX
+  par parts (`MintShare`), 150 M de pièces au plus, partagées tous les
+  50 blocs ; une période sans part rend sa frappe au réservoir.
 - Bascule vers la preuve d'enjeu par simple changement de règle de sélection
   des validateurs.
 - Phase 2 : preuve d'enjeu avec délégation. Vote à poids égal entre les 21
   validateurs les mieux classés par stake (10 000 pièces de stake propre au
   minimum) ; commission sous un plafond déclaré à l'inscription (hausse
   d'1 point par jour au plus) ; forge partagée chaque jour ;
-  économie « melt & forge » (`forge = réservoir / 89 478 485`, frais
-  80 % fondus et 20 % au proposeur).
+  économie « melt & forge » (`forge = min(réservoir × Δt / 50 ans,
+  offre × 8 % × Δt / an)`, frais 80 % fondus et 20 % au proposeur).
 - Consensus BFT de type **Tendermint**. Ce n'est pas un algorithme maison :
   ne jamais le présenter comme tel.
 - Aucune prévente, aucune part fondateur, aucune clé d'administration.
@@ -101,7 +103,7 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
   Passer à un vote pondéré demanderait de modifier le moteur de consensus.
 - `Leave` est définitif : un opérateur parti ne peut pas se réinscrire avec
   la même adresse.
-- Pour répéter la bascule sans 1 314 000 blocs : `mint_phase_blocks` dans la
+- Pour répéter la bascule sans un an de blocs : `mint_phase_blocks` dans la
   genèse (ou `devnet --mint-phase-blocks`), **réseaux d'essai seulement**.
 - Un instantané reçu d'un pair est décodé par `decode_canonical` : le
   fuzzing a montré qu'un état aux tables désordonnées était sinon accepté.

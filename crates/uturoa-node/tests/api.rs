@@ -40,6 +40,7 @@ fn shared(dir: &std::path::Path) -> SharedRef {
             .collect(),
         block_interval_ms: None,
         mint_phase_blocks: None,
+        issuance_speedup: None,
     };
     let chain = Chain::open(dir, &genesis, Box::new(FakePow)).unwrap();
     Arc::new(Mutex::new(Shared::new(chain).unwrap()))

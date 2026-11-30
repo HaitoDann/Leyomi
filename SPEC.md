@@ -156,29 +156,43 @@ devient la version en vigueur.
   `⌊(h − 64) / 2048⌋ × 2048` (0 si négatif). Elle change toutes les
   2 048 blocs (environ 6 h 50), avec 64 blocs de préavis.
 - Au plus 100 parts par bloc (chacune coûte une vérification RandomX).
-- **Quantité frappée** : 150 000 000 pièces sur la phase, soit
-  114 155 251 141 unités par bloc (quantité entière, constante), versées au
-  pot de frappe.
+- **Temps compté** (ADR 0003) : chaque bloc compte l'écart entre son
+  horodatage et celui du bloc précédent, borné à 60 s (rien n'est émis pour
+  une panne) ; le bloc 1 ne compte rien. Les horodatages sont vérifiés par le
+  consensus : croissants, jamais en avance de plus de la dérive tolérée.
+- **Quantité frappée** : 150 000 000 pièces **au plus**, linéairement sur
+  365 jours de temps compté (environ 410 959 pièces par jour, 57 par bloc de
+  12 s). La frappe d'un bloc est la différence du cumul
+  `150 M × min(t, 365 j) / 365 j` : les arrondis ne s'accumulent pas. Elle est
+  versée au pot de frappe.
 - **Partage** : tous les 50 blocs (10 minutes), le pot est réparti entre les
   bénéficiaires des parts de la période, au prorata du nombre de parts. Le
-  reste de la division reste au pot. Sans aucune part, le pot est reporté.
+  reste de la division reste au pot. **Sans aucune part, le pot retourne au
+  réservoir** : personne ne rafle la frappe d'une panne.
   Un paiement de frappe peut créer un compte sous la réserve minimale : il
   rémunère un travail, pas un envoi.
 - **Difficulté** : à chaque fin de période, `difficulté × parts reçues /
   2 000`, bornée entre le quart et le quadruple de la précédente, jamais
   sous 1. Difficulté initiale : 1 000.
-- **Fin de la phase** (bloc 1 314 000) : après le dernier partage, ce qui
-  reste au pot retourne au réservoir. Les parts sont ensuite refusées.
+- **Fin de la phase** : au premier bloc `h` où le temps compté atteint
+  365 jours, le dernier bloc de la phase est fixé à `h + 1` (un bloc de
+  préavis pour l'ensemble de validateurs). À ce bloc, ce qui reste au pot
+  retourne au réservoir. Les parts sont ensuite refusées.
 
 ## 6. Phase 2 : melt & forge
 
+Pour chaque bloc, `Δt` étant le temps compté (§5) :
+
 ```
 réservoir = PLAFOND − offre en circulation
-forge     = réservoir / 89 478 485   (à chaque bloc, division entière)
+forge     = min( réservoir × Δt / 18 262 j ,  offre × 8 % × Δt / 365,25 j )
 melt      = 80 % des frais + unités confisquées → retour au réservoir
 proposeur = 20 % des frais
 ```
 
+- 18 262 jours (50 ans) : durée de vie moyenne du réservoir. Le plafond de
+  8 % par an évite un choc d'inflation à la bascule.
+- L'émission ne dépend pas de la durée d'un bloc.
 - La forge s'accumule pendant une **époque** (7 200 blocs, un jour). À la fin
   de l'époque, elle est partagée entre les validateurs **éligibles** :
   candidats, jamais mis à l'écart pendant l'époque, stake propre d'au moins
@@ -192,15 +206,15 @@ proposeur = 20 % des frais
 - Le plafond ne peut jamais être dépassé : la forge est toujours inférieure au
   réservoir.
 
-Le diviseur vaut 2^29 / 6 : environ 9,5 pièces par bloc à la bascule.
-
 Ordres de grandeur (150 M en circulation à la bascule, sans usage) :
 
 | Années après la bascule | Inflation annuelle |
 |---|---|
-| 1 | environ 16 % |
-| 10 | environ 5 % |
-| 18 | la moitié du plafond est en circulation |
+| 1 à 3 | 8 % (plafond) |
+| 5 | environ 7,0 % |
+| 10 | environ 4,8 % |
+| 20 | environ 2,7 % |
+| 50 | environ 0,9 % |
 
 Avec de l'usage, le melt recharge le réservoir. L'offre se stabilise là où la
 forge égale le melt : plus la monnaie est utilisée, plus l'offre d'équilibre

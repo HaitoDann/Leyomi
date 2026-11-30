@@ -235,7 +235,7 @@ nouvelle genèse, refaire les sections 2 et 4.
   acceptable pour un testnet, pas pour le réseau principal.
 - Le portefeuille parle HTTP simple : il passe par un tunnel SSH pour joindre
   un nœud distant.
-- La phase de frappe dure 6 mois de blocs : la bascule vers la preuve d'enjeu
+- La phase de frappe dure 365 jours de fonctionnement : la bascule vers la preuve d'enjeu
   ne se produira pas sur ce testnet. Elle est vérifiée par les tests
   automatiques.
 - Exercices de panne à faire sur ce testnet : `docs/EXERCICES-DE-PANNE.md`.

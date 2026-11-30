@@ -137,6 +137,7 @@ impl Net {
                 proposer: &proposer,
                 last_commit: commit.as_ref(),
                 block_bytes: 0,
+                timestamp_ms: h * uturoa_core::TARGET_BLOCK_MS,
             },
             &NoPow,
         )?;

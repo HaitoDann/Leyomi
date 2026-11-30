@@ -193,6 +193,7 @@ impl Chain {
                 proposer: &proposer,
                 last_commit: block.last_commit.as_ref(),
                 block_bytes: bytes,
+                timestamp_ms: block.header.timestamp,
             },
             self.pow.as_ref(),
         )

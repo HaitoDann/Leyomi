@@ -64,6 +64,7 @@ async fn four_validators_produce_blocks_mint_and_transfer() {
             .collect(),
         block_interval_ms: Some(200),
         mint_phase_blocks: None,
+        issuance_speedup: None,
     };
     // Ports réellement libres, choisis par le système : des ports fixes
     // peuvent tomber dans une plage réservée (fréquent sous Windows).

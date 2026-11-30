@@ -13,4 +13,4 @@ mod state;
 pub use fees::{next_base_fee, split_fee};
 pub use mint::{MintState, PowHasher, ShareError, meets_target};
 pub use staking::{Staking, ValidatorRecord, ValidatorStatus};
-pub use state::{BlockError, BlockInput, State, TxError, block_issuance};
+pub use state::{BlockError, BlockInput, State, TxError, counted_ms};

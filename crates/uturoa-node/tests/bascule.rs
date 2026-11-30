@@ -96,6 +96,9 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
             .collect(),
         block_interval_ms: Some(200),
         mint_phase_blocks: Some(PHASE),
+        // Blocs d'au moins 200 ms : le temps compté va 150 fois plus vite
+        // (au moins 30 s par bloc, environ 140 pièces frappées par bloc).
+        issuance_speedup: Some(150),
     };
     let ports: Vec<u16> = (0..8)
         .map(|_| {
