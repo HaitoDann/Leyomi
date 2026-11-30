@@ -5,12 +5,11 @@
 //! irréfutable de faute (clé compromise ou nœud malveillant), vérifiable par
 //! quiconque connaît la clé publique du validateur.
 
-use crate::header::proposer_index;
 use crate::messages::{SignedProposal, SignedVote};
 use borsh::{BorshDeserialize, BorshSerialize};
 use thiserror::Error;
-use uturoa_core::{VoteKind, encode};
-use uturoa_crypto::{Hash, PublicKey};
+use uturoa_core::{ValidatorSet, VoteKind, encode};
+use uturoa_crypto::Hash;
 
 // Les preuves sont rares : la taille de la variante la plus grande importe peu.
 #[allow(clippy::large_enum_variant)]
@@ -63,12 +62,10 @@ impl Evidence {
     }
 
     /// Indice du validateur fautif dans l'ensemble de la hauteur.
-    pub fn validator(&self, validators: usize) -> Option<u16> {
+    pub fn validator(&self, validators: &ValidatorSet) -> Option<u16> {
         match self {
             Evidence::Votes(a, _) => Some(a.validator),
-            Evidence::Proposals(a, _) => {
-                proposer_index(a.proposal.height, a.proposal.round, validators)
-            }
+            Evidence::Proposals(a, _) => validators.proposer(a.proposal.height, a.proposal.round),
         }
     }
 
@@ -83,7 +80,7 @@ impl Evidence {
     }
 
     /// Vérifie la preuve contre l'ensemble de validateurs de sa hauteur.
-    pub fn verify(&self, chain_id: &str, validators: &[PublicKey]) -> Result<(), EvidenceError> {
+    pub fn verify(&self, chain_id: &str, validators: &ValidatorSet) -> Result<(), EvidenceError> {
         match self {
             Evidence::Votes(a, b) => {
                 let (va, vb) = (&a.vote, &b.vote);
@@ -100,7 +97,7 @@ impl Evidence {
                     return Err(EvidenceError::SameContent);
                 }
                 let key = validators
-                    .get(usize::from(a.validator))
+                    .key(a.validator)
                     .ok_or(EvidenceError::UnknownValidator)?;
                 if a.verify(key) && b.verify(key) {
                     Ok(())
@@ -120,8 +117,9 @@ impl Evidence {
                 if pa.block.hash() == pb.block.hash() && pa.pol_round == pb.pol_round {
                     return Err(EvidenceError::SameContent);
                 }
-                let key = proposer_index(pa.height, pa.round, validators.len())
-                    .and_then(|i| validators.get(usize::from(i)))
+                let key = validators
+                    .proposer(pa.height, pa.round)
+                    .and_then(|i| validators.key(i))
                     .ok_or(EvidenceError::UnknownValidator)?;
                 if a.verify(key) && b.verify(key) {
                     Ok(())
@@ -152,12 +150,12 @@ mod tests {
     #[test]
     fn conflicting_votes_are_proof() {
         let keys: Vec<KeyPair> = (0..4).map(|_| KeyPair::generate()).collect();
-        let pks: Vec<PublicKey> = keys.iter().map(KeyPair::public_key).collect();
+        let pks = ValidatorSet::equal(keys.iter().map(KeyPair::public_key).collect());
         let a = SignedVote::new(vote(Some([1; 32])), 2, &keys[2]);
         let b = SignedVote::new(vote(None), 2, &keys[2]);
         let ev = Evidence::Votes(a.clone(), b.clone());
         assert_eq!(ev.verify("utu-test", &pks), Ok(()));
-        assert_eq!(ev.validator(4), Some(2));
+        assert_eq!(ev.validator(&pks), Some(2));
         // L'ordre des messages ne change pas l'identifiant.
         assert_eq!(ev.id(), Evidence::Votes(b, a.clone()).id());
         // Même contenu : pas une preuve.
@@ -170,7 +168,7 @@ mod tests {
     #[test]
     fn forged_or_mismatched_evidence_is_rejected() {
         let keys: Vec<KeyPair> = (0..4).map(|_| KeyPair::generate()).collect();
-        let pks: Vec<PublicKey> = keys.iter().map(KeyPair::public_key).collect();
+        let pks = ValidatorSet::equal(keys.iter().map(KeyPair::public_key).collect());
         // Signée par une autre clé que celle du validateur accusé.
         let a = SignedVote::new(vote(Some([1; 32])), 2, &keys[2]);
         let forged = SignedVote::new(vote(None), 2, &keys[3]);

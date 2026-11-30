@@ -16,7 +16,7 @@ pub use amount::{
     MS_PER_YEAR, TARGET_BLOCK_MS, UNITS_PER_COIN, forge_amount, mint_amount, mint_schedule,
 };
 pub use block::{Block, BlockHeader};
-pub use consensus::{CommitCertificate, Vote, VoteKind, quorum};
+pub use consensus::{CommitCertificate, ValidatorSet, Vote, VoteKind, quorum};
 pub use mint::MintShare;
 pub use params::Params;
 pub use transaction::{

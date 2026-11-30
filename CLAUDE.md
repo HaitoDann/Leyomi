@@ -27,9 +27,9 @@ Monnaie minimaliste en Rust : une seule fonction, envoyer de la valeur.
   50 blocs ; une période sans part rend sa frappe au réservoir.
 - Bascule vers la preuve d'enjeu par simple changement de règle de sélection
   des validateurs.
-- Phase 2 : preuve d'enjeu avec délégation. Vote à poids égal entre les 21
-  validateurs les mieux classés par stake (10 000 pièces de stake propre au
-  minimum) ; commission sous un plafond déclaré à l'inscription (hausse
+- Phase 2 : preuve d'enjeu avec délégation. Vote **pondéré par le stake**
+  (quorum et proposeur en poids, ADR 0005) entre les 21 validateurs les
+  mieux classés par stake (10 000 pièces de stake propre au minimum) ; commission sous un plafond déclaré à l'inscription (hausse
   d'1 point par jour au plus) ; forge partagée chaque jour ;
   économie « melt & forge » (`forge = min(réservoir × Δt / 50 ans,
   offre × 8 % × Δt / an)`, frais 80 % fondus et 20 % au proposeur).
@@ -99,8 +99,9 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
   recalcule la racine de tous les comptes : simple et correct, mais en O(n).
   À remplacer par un arbre de Merkle incrémental et un journal de
   modifications au lot 5 (nœud).
-- Le vote est à poids égal (le moteur compte les validateurs, pas le stake).
-  Passer à un vote pondéré demanderait de modifier le moteur de consensus.
+- Le vote est pondéré : `ValidatorSet` (clés et poids) dans `uturoa-core`.
+  Phase 1 : poids 1 ; phase 2 : stake total en pièces, figé à chaque calcul
+  de l'ensemble. Pas encore de plafond de poids par validateur.
 - `Leave` est définitif : un opérateur parti ne peut pas se réinscrire avec
   la même adresse.
 - Pour répéter la bascule sans un an de blocs : `mint_phase_blocks` dans la

@@ -14,5 +14,5 @@ pub mod messages;
 pub use engine::{Action, BlockValidator, Engine, Timeout, TimeoutKind};
 pub use evidence::{Evidence, EvidenceError};
 pub use guard::SignGuard;
-pub use header::{HeaderError, check_header_link, proposer_index};
+pub use header::{HeaderError, check_header_link};
 pub use messages::{Proposal, SignedProposal, SignedVote};

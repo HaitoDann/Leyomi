@@ -16,7 +16,9 @@ use tokio::sync::{mpsc, watch};
 use tracing::{error, info, warn};
 use uturoa_consensus::guard::Step;
 use uturoa_consensus::{Action, BlockValidator, Engine, Evidence, SignGuard, SignedVote, Timeout};
-use uturoa_core::{Address, Block, CommitCertificate, Hash, Transaction, TxBody, VoteKind, encode};
+use uturoa_core::{
+    Address, Block, CommitCertificate, Hash, Transaction, TxBody, ValidatorSet, VoteKind, encode,
+};
 use uturoa_crypto::KeyPair;
 
 pub struct Shared {
@@ -144,8 +146,7 @@ impl Runner {
         self.me = self
             .key
             .as_ref()
-            .and_then(|k| validators.iter().position(|v| *v == k.public_key()))
-            .and_then(|i| u16::try_from(i).ok());
+            .and_then(|k| validators.index_of(&k.public_key()));
         let params = s.chain.state().params.clone();
         self.engine = Engine::new(
             s.chain.state().chain_id.clone(),
@@ -483,7 +484,7 @@ pub async fn run(
         Engine::new(
             s.chain.state().chain_id.clone(),
             0,
-            Vec::new(),
+            ValidatorSet::default(),
             None,
             s.chain.state().params.clone(),
         )

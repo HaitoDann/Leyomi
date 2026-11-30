@@ -11,7 +11,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uturoa_consensus::Evidence;
 use uturoa_core::{
-    Address, Amount, CommitCertificate, Hash, PublicKey, UNITS_PER_COIN, ValidatorInfo, decode,
+    Address, Amount, CommitCertificate, Hash, PublicKey, UNITS_PER_COIN, ValidatorInfo,
+    ValidatorSet, decode,
 };
 
 /// Stake propre minimal d'un validateur : 10 000 pièces.
@@ -101,10 +102,10 @@ pub struct Staking {
     pub(crate) unbonding: BTreeMap<(u64, Address), Amount>,
     /// Opérateurs actifs pour le prochain bloc, triés par adresse.
     pub(crate) active: Vec<Address>,
-    /// Ensemble calculé pour le bloc d'après (délai de 2 blocs).
-    pub(crate) staged: Option<Vec<Address>>,
-    /// Ensembles de clés par hauteur de début, sur le délai de restitution.
-    pub(crate) set_history: BTreeMap<u64, Vec<PublicKey>>,
+    /// Ensemble calculé pour le bloc d'après (délai de 2 blocs), avec les poids.
+    pub(crate) staged: Option<Vec<(Address, u64)>>,
+    /// Ensembles (clés et poids) par hauteur de début, sur le délai de restitution.
+    pub(crate) set_history: BTreeMap<u64, ValidatorSet>,
     /// Preuves d'équivoque déjà sanctionnées.
     pub(crate) evidence_seen: BTreeSet<Hash>,
     /// Un retrait de validateur actif impose de recalculer l'ensemble.
@@ -132,12 +133,21 @@ fn pro_rata(amount: Amount, num: u128, den: u128) -> Amount {
 }
 
 impl Staking {
-    /// Ensemble de clés en vigueur à la hauteur `height`.
-    pub fn set_at(&self, height: u64) -> Vec<PublicKey> {
+    /// Ensemble (clés et poids) en vigueur à la hauteur `height`.
+    pub fn set_at(&self, height: u64) -> ValidatorSet {
         self.set_history
             .range(..=height)
             .next_back()
-            .map(|(_, keys)| keys.clone())
+            .map(|(_, set)| set.clone())
+            .unwrap_or_default()
+    }
+
+    /// Dernier ensemble enregistré.
+    fn latest_set(&self) -> ValidatorSet {
+        self.set_history
+            .values()
+            .next_back()
+            .cloned()
             .unwrap_or_default()
     }
 
@@ -161,21 +171,31 @@ impl Staking {
         &self.active
     }
 
-    fn keys_of(&self, operators: &[Address]) -> Vec<PublicKey> {
-        operators
-            .iter()
-            .filter_map(|o| self.validators.get(o).map(|v| v.key.clone()))
-            .collect()
+    fn set_of(&self, operators: &[(Address, u64)]) -> ValidatorSet {
+        ValidatorSet {
+            members: operators
+                .iter()
+                .filter_map(|(o, p)| self.validators.get(o).map(|v| (v.key.clone(), *p)))
+                .collect(),
+        }
     }
 
-    /// Ensemble actif pour la hauteur `target`.
-    pub(crate) fn compute_set(&self, target: u64, phase_end: u64, max_active: u64) -> Vec<Address> {
+    /// Ensemble actif pour la hauteur `target`, avec le poids de vote de
+    /// chacun : 1 pendant l'amorçage, puis le stake total en pièces entières
+    /// (au moins 1), figé jusqu'au prochain calcul (ADR 0005).
+    pub(crate) fn compute_set(
+        &self,
+        target: u64,
+        phase_end: u64,
+        max_active: u64,
+    ) -> Vec<(Address, u64)> {
         let bootstrap: Vec<Address> = self
             .validators
             .iter()
             .filter(|(_, v)| v.bootstrap && v.status == ValidatorStatus::Candidate)
             .map(|(a, _)| *a)
             .collect();
+        let bootstrap: Vec<(Address, u64)> = bootstrap.into_iter().map(|a| (a, 1)).collect();
         if target <= phase_end {
             return bootstrap;
         }
@@ -188,7 +208,18 @@ impl Staking {
             .collect();
         ranked.sort_by(|a, b| b.1.total_stake().cmp(&a.1.total_stake()).then(a.0.cmp(b.0)));
         let max = usize::try_from(max_active).unwrap_or(usize::MAX);
-        let mut chosen: Vec<Address> = ranked.into_iter().take(max).map(|(a, _)| *a).collect();
+        let mut chosen: Vec<(Address, u64)> = ranked
+            .into_iter()
+            .take(max)
+            .map(|(a, v)| {
+                let power = v
+                    .total_stake()
+                    .checked_div(UNITS_PER_COIN)
+                    .unwrap_or(0)
+                    .max(1);
+                (*a, power)
+            })
+            .collect();
         if chosen.len() < MIN_ACTIVE_VALIDATORS {
             // Pas assez de validateurs à stake : l'amorçage continue.
             return bootstrap;
@@ -200,18 +231,19 @@ impl Staking {
     /// Fait avancer l'ensemble à la fin du bloc `height` : celui calculé il y
     /// a un bloc entre en vigueur au bloc `height + 1`.
     pub(crate) fn rotate(&mut self, height: u64, phase_end: u64, max_active: u64) {
-        let next = self.staged.take().unwrap_or_else(|| self.active.clone());
-        if next != self.active {
-            let keys = self.keys_of(&next);
-            self.set_history.insert(height.saturating_add(1), keys);
-            self.active = next;
+        if let Some(next) = self.staged.take() {
+            let set = self.set_of(&next);
+            if set != self.latest_set() {
+                self.set_history.insert(height.saturating_add(1), set);
+            }
+            self.active = next.into_iter().map(|(a, _)| a).collect();
         }
         let target = height.saturating_add(2);
         let switch = target == phase_end.saturating_add(1);
         let epoch_end = height.checked_rem(EPOCH_BLOCKS) == Some(0);
         if self.dirty || switch || epoch_end {
             let set = self.compute_set(target, phase_end, max_active);
-            if set != self.active {
+            if self.set_of(&set) != self.latest_set() {
                 self.staged = Some(set);
             }
             self.dirty = false;
@@ -291,8 +323,8 @@ impl State {
         let set = self
             .staking
             .compute_set(1, self.phase_end, self.params.max_active_validators);
-        let keys = self.staking.keys_of(&set);
-        self.staking.active = set;
+        let keys = self.staking.set_of(&set);
+        self.staking.active = set.into_iter().map(|(a, _)| a).collect();
         self.staking.set_history.insert(1, keys);
     }
 
@@ -318,7 +350,7 @@ impl State {
             .verify(&self.chain_id, &keys)
             .map_err(|_| "certificat invalide")?;
         let signers: BTreeSet<u16> = commit.signatures.iter().map(|(i, _)| *i).collect();
-        for (index, key) in keys.iter().enumerate() {
+        for (index, (key, _)) in keys.members.iter().enumerate() {
             let Some(operator) = self.staking.keys.get(key).copied() else {
                 continue;
             };
@@ -448,21 +480,23 @@ impl State {
         let unpaid = pot.checked_sub(paid).ok_or("partage supérieur au pot")?;
         self.supply = self.supply.checked_sub(unpaid).ok_or("dépassement")?;
 
-        // Mise à jour du protocole : plus des 2/3 des actifs prêts pour la suivante.
-        let n = self.staking.active.len();
+        // Mise à jour du protocole : plus des 2/3 du poids de l'ensemble en
+        // vigueur prêts pour la suivante (ADR 0006).
+        let set = self.staking.set_at(height);
         let wanted = self.protocol_version.saturating_add(1);
-        let ready = self
-            .staking
-            .active
+        let ready: u128 = set
+            .members
             .iter()
-            .filter(|o| {
+            .filter(|(key, _)| {
                 self.staking
-                    .validators
-                    .get(o)
+                    .keys
+                    .get(key)
+                    .and_then(|o| self.staking.validators.get(o))
                     .is_some_and(|v| v.signaled_version >= wanted)
             })
-            .count();
-        if n > 0 && ready.saturating_mul(3) > n.saturating_mul(2) {
+            .map(|(_, p)| u128::from(*p))
+            .sum();
+        if !set.is_empty() && set.is_quorum(ready) {
             self.protocol_version = wanted;
         }
 
@@ -706,10 +740,10 @@ impl State {
             .verify(&self.chain_id, &keys)
             .map_err(|_| TxError::Malformed("preuve invalide"))?;
         let index = evidence
-            .validator(keys.len())
+            .validator(&keys)
             .ok_or(TxError::Malformed("preuve invalide"))?;
         let key = keys
-            .get(usize::from(index))
+            .key(index)
             .ok_or(TxError::Malformed("preuve invalide"))?;
         let operator = *self
             .staking

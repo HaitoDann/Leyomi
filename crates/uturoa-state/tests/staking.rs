@@ -115,6 +115,7 @@ impl Net {
                 block_hash: Some(signed),
             };
             let signatures = set
+                .keys()
                 .iter()
                 .enumerate()
                 .filter(|(_, k)| !self.absent.contains(*k))
@@ -228,14 +229,34 @@ fn switch_to_proof_of_stake_at_phase_end() {
     net.run_to(phase_end - 1);
     let boot_keys: BTreeSet<PublicKey> = boot.iter().map(KeyPair::public_key).collect();
     assert_eq!(
-        net.s.next_validators().into_iter().collect::<BTreeSet<_>>(),
+        net.s
+            .next_validators()
+            .keys()
+            .into_iter()
+            .collect::<BTreeSet<_>>(),
         boot_keys
     );
     net.step(&[]).unwrap();
-    let pos: BTreeSet<PublicKey> = net.s.staking().set_at(phase_end + 1).into_iter().collect();
+    let pos: BTreeSet<PublicKey> = net
+        .s
+        .staking()
+        .set_at(phase_end + 1)
+        .keys()
+        .into_iter()
+        .collect();
     let expected: BTreeSet<PublicKey> = stakers.iter().map(KeyPair::public_key).collect();
     assert_eq!(pos, expected);
     assert!(!pos.contains(&small.public_key()));
+    // Phase 1 : poids égaux. Après la bascule : poids = stake total en pièces.
+    for (_, p) in &net.s.staking().set_at(phase_end).members {
+        assert_eq!(*p, 1);
+    }
+    for (key, p) in &net.s.staking().set_at(phase_end + 1).members {
+        let op = net.s.staking().operator_of(key).unwrap();
+        let v = net.s.staking().validator(&op).unwrap();
+        assert_eq!(*p, v.total_stake() / uturoa_core::UNITS_PER_COIN);
+        assert!(*p >= 10_000);
+    }
     // Les blocs suivants sont signés par le nouvel ensemble.
     net.run_to(phase_end + 10);
 }
@@ -248,7 +269,7 @@ fn too_few_stakers_keeps_the_bootstrap_set() {
         net.join(&format!("v{i}"), 20_000, 10_000);
     }
     net.run_to(phase_end + 5);
-    let set: BTreeSet<PublicKey> = net.s.next_validators().into_iter().collect();
+    let set: BTreeSet<PublicKey> = net.s.next_validators().keys().into_iter().collect();
     assert_eq!(set, boot.iter().map(KeyPair::public_key).collect());
 }
 
@@ -381,7 +402,12 @@ fn long_absence_jails_after_the_switch_then_unjail() {
     };
     // Retiré de l'ensemble deux blocs plus tard.
     net.run_to(since + 2);
-    assert!(!net.s.next_validators().contains(&vals[0].public_key()));
+    assert!(
+        !net.s
+            .next_validators()
+            .keys()
+            .contains(&vals[0].public_key())
+    );
     // Trop tôt pour revenir.
     let early = net.tx(&vals[0], TxBody::Unjail);
     assert!(
@@ -466,7 +492,11 @@ fn double_signing_is_punished_once() {
     let h = net.s.height;
     let set = net.s.staking().set_at(h);
     let cheater = &vals[2];
-    let idx = set.iter().position(|k| *k == cheater.public_key()).unwrap() as u16;
+    let idx = set
+        .keys()
+        .iter()
+        .position(|k| *k == cheater.public_key())
+        .unwrap() as u16;
     let vote = |hash: Hash| Vote {
         chain_id: CHAIN.into(),
         kind: VoteKind::Prevote,
@@ -520,7 +550,12 @@ fn double_signing_is_punished_once() {
     ));
     // Le tricheur sort de l'ensemble deux blocs plus tard.
     net.run_to(h + 3);
-    assert!(!net.s.next_validators().contains(&cheater.public_key()));
+    assert!(
+        !net.s
+            .next_validators()
+            .keys()
+            .contains(&cheater.public_key())
+    );
 }
 
 #[test]
@@ -582,7 +617,11 @@ fn delegators_of_a_double_signer_lose_one_percent() {
     net.run_to(phase_end + 5);
     let h = net.s.height;
     let set = net.s.staking().set_at(h);
-    let idx = set.iter().position(|k| *k == vals[2].public_key()).unwrap() as u16;
+    let idx = set
+        .keys()
+        .iter()
+        .position(|k| *k == vals[2].public_key())
+        .unwrap() as u16;
     let vote = |hash: Hash| Vote {
         chain_id: CHAIN.into(),
         kind: VoteKind::Precommit,

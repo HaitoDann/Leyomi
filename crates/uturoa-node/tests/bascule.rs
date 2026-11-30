@@ -267,7 +267,7 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
     let expected: BTreeSet<PublicKey> = fresh.iter().map(KeyPair::public_key).collect();
     for n in &nodes {
         let s = lock(&n.shared);
-        let set: BTreeSet<PublicKey> = s.chain.next_validators().into_iter().collect();
+        let set: BTreeSet<PublicKey> = s.chain.next_validators().keys().into_iter().collect();
         assert_eq!(set, expected, "ensemble inattendu après la bascule");
         // Le dernier bloc a bien été signé par les nouveaux validateurs.
         let h = s.chain.height();

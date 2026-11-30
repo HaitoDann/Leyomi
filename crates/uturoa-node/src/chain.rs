@@ -5,10 +5,10 @@ use crate::genesis_file::GenesisFile;
 use crate::store::Store;
 use anyhow::{Context, Result, anyhow, bail};
 use std::path::Path;
-use uturoa_consensus::{check_header_link, proposer_index};
+use uturoa_consensus::check_header_link;
 use uturoa_core::{
-    Address, Block, BlockHeader, CommitCertificate, Hash, MintShare, PublicKey, SignedTransaction,
-    encode,
+    Address, Block, BlockHeader, CommitCertificate, Hash, MintShare, SignedTransaction,
+    ValidatorSet, encode,
 };
 use uturoa_crypto::{Domain, hash_tagged};
 use uturoa_state::{BlockInput, PowHasher, State};
@@ -16,9 +16,10 @@ use uturoa_state::{BlockInput, PowHasher, State};
 /// Un instantané d'état est enregistré tous les `SNAPSHOT_INTERVAL` blocs.
 pub const SNAPSHOT_INTERVAL: u64 = 1_000;
 
-/// Empreinte d'un ensemble de validateurs, engagée dans l'en-tête.
-pub fn validators_hash(keys: &[PublicKey]) -> Hash {
-    hash_tagged(Domain::Validators, &encode(&keys.to_vec()))
+/// Empreinte d'un ensemble de validateurs (clés et poids), engagée dans
+/// l'en-tête.
+pub fn validators_hash(set: &ValidatorSet) -> Hash {
+    hash_tagged(Domain::Validators, &encode(set))
 }
 
 /// Empreinte du bloc entier (en-tête et contenu).
@@ -115,7 +116,7 @@ impl Chain {
     }
 
     /// Validateurs du prochain bloc, dans l'ordre du consensus.
-    pub fn next_validators(&self) -> Vec<PublicKey> {
+    pub fn next_validators(&self) -> ValidatorSet {
         self.state.next_validators()
     }
 
@@ -129,7 +130,7 @@ impl Chain {
 
     fn proposer_address(&self, index: u16) -> Address {
         self.next_validators()
-            .get(usize::from(index))
+            .key(index)
             .and_then(|k| self.state.staking().operator_of(k))
             .unwrap_or(Address::from_bytes([0; 20]))
     }
@@ -143,11 +144,13 @@ impl Chain {
         timestamp_ms: u64,
     ) -> Result<Block> {
         let height = self.state.height.saturating_add(1);
-        let n = self.next_validators().len();
-        let proposer = if n == 0 {
+        let validators = self.next_validators();
+        let proposer = if validators.is_empty() {
             0
         } else {
-            proposer_index(height, round, n).ok_or_else(|| anyhow!("pas de proposeur"))?
+            validators
+                .proposer(height, round)
+                .ok_or_else(|| anyhow!("pas de proposeur"))?
         };
         let mut block = Block {
             header: BlockHeader {

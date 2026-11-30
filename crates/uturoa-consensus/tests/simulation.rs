@@ -21,8 +21,8 @@ use uturoa_consensus::{
     Action, BlockValidator, Engine, Evidence, Proposal, SignGuard, SignedProposal, SignedVote,
     Timeout,
 };
-use uturoa_core::{Block, BlockHeader, CommitCertificate, Params, Vote};
-use uturoa_crypto::{Hash, KeyPair, PublicKey};
+use uturoa_core::{Block, BlockHeader, CommitCertificate, Params, ValidatorSet, Vote};
+use uturoa_crypto::{Hash, KeyPair};
 
 const CHAIN: &str = "utu-sim";
 
@@ -90,7 +90,7 @@ struct Node {
 
 struct Sim {
     nodes: Vec<Node>,
-    validators: Vec<PublicKey>,
+    validators: ValidatorSet,
     in_flight: Vec<(usize, Msg)>,
     timers: Vec<(u64, usize, Timeout)>,
     now: u64,
@@ -105,8 +105,19 @@ struct Sim {
 
 impl Sim {
     fn new(behaviors: &[Behavior], seed: u64) -> Self {
+        Self::weighted(behaviors, &vec![1; behaviors.len()], seed)
+    }
+
+    /// Validateurs de poids différents.
+    fn weighted(behaviors: &[Behavior], powers: &[u64], seed: u64) -> Self {
         let keys: Vec<KeyPair> = behaviors.iter().map(|_| KeyPair::generate()).collect();
-        let validators: Vec<PublicKey> = keys.iter().map(KeyPair::public_key).collect();
+        let validators = ValidatorSet {
+            members: keys
+                .iter()
+                .map(KeyPair::public_key)
+                .zip(powers.iter().copied())
+                .collect(),
+        };
         let nodes = keys
             .into_iter()
             .zip(behaviors)
@@ -411,6 +422,32 @@ fn two_crashes_out_of_four_halt_without_diverging() {
     );
 }
 
+/// Le quorum se compte en poids : perdre un gros validateur arrête la chaîne
+/// (sans divergence), perdre un petit ne gêne pas.
+#[test]
+fn quorum_is_counted_in_stake() {
+    let powers = [40, 20, 20, 20];
+    let mut sim = Sim::weighted(&[Crashed, Honest, Honest, Honest], &powers, 3);
+    sim.run(1, 50_000);
+    sim.assert_agreement();
+    assert_eq!(sim.min_height(), 0, "60 % du poids : pas de quorum");
+    for seed in 1..=5 {
+        let mut sim = Sim::weighted(&[Honest, Honest, Honest, Crashed], &powers, seed);
+        sim.run(6, 400_000);
+        sim.assert_agreement();
+        assert_eq!(sim.min_height(), 6, "80 % du poids, graine {seed}");
+    }
+    // Un validateur à 70 % finalise seul ; les trois autres ensemble, non.
+    let powers = [70, 10, 10, 10];
+    let mut sim = Sim::weighted(&[Honest, Crashed, Crashed, Crashed], &powers, 5);
+    sim.run(3, 200_000);
+    sim.assert_agreement();
+    assert_eq!(sim.min_height(), 3);
+    let mut sim = Sim::weighted(&[Crashed, Honest, Honest, Honest], &powers, 5);
+    sim.run(1, 50_000);
+    assert_eq!(sim.min_height(), 0);
+}
+
 #[test]
 fn seven_validators_with_two_crashes() {
     for seed in 1..=10 {
@@ -435,7 +472,11 @@ fn an_equivocating_validator_cannot_break_safety() {
         assert!(!sim.evidence.is_empty(), "graine {seed} : aucune preuve");
         for ev in &sim.evidence {
             ev.verify(CHAIN, &sim.validators).expect("preuve invalide");
-            assert_eq!(ev.validator(4), Some(0), "seul le validateur 0 est fautif");
+            assert_eq!(
+                ev.validator(&sim.validators),
+                Some(0),
+                "seul le validateur 0 est fautif"
+            );
         }
     }
 }
@@ -473,11 +514,18 @@ impl BlockValidator for AcceptAll {
 
 fn engine_with(n: usize) -> (Vec<KeyPair>, Engine) {
     let keys: Vec<KeyPair> = (0..n).map(|_| KeyPair::generate()).collect();
-    let validators = keys.iter().map(KeyPair::public_key).collect();
+    let validators = ValidatorSet::equal(keys.iter().map(KeyPair::public_key).collect());
     (
         keys,
         Engine::new(CHAIN, 1, validators, None, Params::default()),
     )
+}
+
+/// Proposeur du round `round` à la hauteur 1, pour des poids égaux.
+fn proposer_of(keys: &[KeyPair], round: u32) -> u16 {
+    ValidatorSet::equal(keys.iter().map(KeyPair::public_key).collect())
+        .proposer(1, round)
+        .unwrap()
 }
 
 fn block(height: u64, proposer: u16) -> Block {
@@ -524,14 +572,15 @@ fn precommit(hash: Hash) -> Vote {
 #[test]
 fn decides_on_proposal_and_precommit_quorum() {
     let (keys, mut e) = engine_with(4);
-    let b = block(1, 1); // proposeur de (h=1, r=0) avec n=4 : indice 1
+    let p = proposer_of(&keys, 0);
+    let b = block(1, p);
     let hash = b.hash();
     assert!(
-        e.on_proposal(proposal(0, b).sign(&keys[1]), &mut AcceptAll)
+        e.on_proposal(proposal(0, b).sign(&keys[usize::from(p)]), &mut AcceptAll)
             .is_empty()
     );
     let mut decided = false;
-    for i in [0u16, 2, 3] {
+    for i in (0..4u16).filter(|i| *i != p) {
         let actions = e.on_vote(
             SignedVote::new(precommit(hash), i, &keys[usize::from(i)]),
             &mut AcceptAll,
@@ -545,9 +594,11 @@ fn decides_on_proposal_and_precommit_quorum() {
 #[test]
 fn proposal_from_wrong_proposer_is_ignored() {
     let (keys, mut e) = engine_with(4);
-    let b = block(1, 1);
+    let p = proposer_of(&keys, 0);
+    let b = block(1, p);
     let hash = b.hash();
-    e.on_proposal(proposal(0, b).sign(&keys[2]), &mut AcceptAll);
+    let wrong = usize::from((p + 1) % 4);
+    e.on_proposal(proposal(0, b).sign(&keys[wrong]), &mut AcceptAll);
     for i in [0u16, 2, 3] {
         let actions = e.on_vote(
             SignedVote::new(precommit(hash), i, &keys[usize::from(i)]),
@@ -561,9 +612,10 @@ fn proposal_from_wrong_proposer_is_ignored() {
 #[test]
 fn duplicate_forged_or_unknown_votes_do_not_count() {
     let (keys, mut e) = engine_with(4);
-    let b = block(1, 1);
+    let p = proposer_of(&keys, 0);
+    let b = block(1, p);
     let hash = b.hash();
-    e.on_proposal(proposal(0, b).sign(&keys[1]), &mut AcceptAll);
+    e.on_proposal(proposal(0, b).sign(&keys[usize::from(p)]), &mut AcceptAll);
     let v0 = SignedVote::new(precommit(hash), 0, &keys[0]);
     e.on_vote(v0.clone(), &mut AcceptAll);
     e.on_vote(v0, &mut AcceptAll); // doublon
@@ -597,9 +649,10 @@ fn invalid_block_is_never_decided() {
         }
     }
     let (keys, mut e) = engine_with(4);
-    let b = block(1, 1);
+    let p = proposer_of(&keys, 0);
+    let b = block(1, p);
     let hash = b.hash();
-    e.on_proposal(proposal(0, b).sign(&keys[1]), &mut RejectAll);
+    e.on_proposal(proposal(0, b).sign(&keys[usize::from(p)]), &mut RejectAll);
     for i in 0..4u16 {
         e.on_vote(
             SignedVote::new(precommit(hash), i, &keys[usize::from(i)]),
@@ -615,17 +668,24 @@ fn invalid_block_is_never_decided() {
 #[test]
 fn a_restarted_validator_keeps_its_lock() {
     let keys: Vec<KeyPair> = (0..4).map(|_| KeyPair::generate()).collect();
-    let validators: Vec<_> = keys.iter().map(KeyPair::public_key).collect();
+    let validators = ValidatorSet::equal(keys.iter().map(KeyPair::public_key).collect());
     let locked = block(1, 1);
     let locked_hash = locked.hash();
 
-    // Round 2 : proposeur (1 + 2) mod 4 = 3, pas nous (indice 0).
+    // Un round où nous (indice 0) ne proposons pas, un autre où nous proposons.
+    let not_me = (1..50).find(|r| proposer_of(&keys, *r) != 0).unwrap();
+    let me = (1..50).find(|r| proposer_of(&keys, *r) == 0).unwrap();
+    let other_proposer = proposer_of(&keys, not_me);
+
     let mut e = Engine::new(CHAIN, 1, validators.clone(), Some(0), Params::default());
-    e.restore(Some((0, locked.clone())), 2);
+    e.restore(Some((0, locked.clone())), not_me);
     e.start(&mut AcceptAll);
-    assert_eq!(e.round(), 2);
-    let other = block(1, 3);
-    let actions = e.on_proposal(proposal(2, other).sign(&keys[3]), &mut AcceptAll);
+    assert_eq!(e.round(), not_me);
+    let other = block(1, other_proposer);
+    let actions = e.on_proposal(
+        proposal(not_me, other).sign(&keys[usize::from(other_proposer)]),
+        &mut AcceptAll,
+    );
     let prevote = actions.iter().find_map(|a| match a {
         Action::Vote(v) if v.kind == uturoa_core::VoteKind::Prevote => Some(v.block_hash),
         _ => None,
@@ -636,10 +696,10 @@ fn a_restarted_validator_keeps_its_lock() {
         "verrouillé : vote nil pour un autre bloc"
     );
 
-    // Round 3 : nous sommes proposeur ((1 + 3) mod 4 = 0) : on re-propose le
-    // bloc verrouillé, avec son round de verrou.
+    // Nous sommes proposeur : on re-propose le bloc verrouillé, avec son
+    // round de verrou.
     let mut e = Engine::new(CHAIN, 1, validators, Some(0), Params::default());
-    e.restore(Some((0, locked)), 3);
+    e.restore(Some((0, locked)), me);
     let actions = e.start(&mut AcceptAll);
     let proposed = actions.iter().find_map(|a| match a {
         Action::Propose(p) => Some((p.block.hash(), p.pol_round)),

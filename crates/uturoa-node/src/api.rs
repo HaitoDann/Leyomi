@@ -126,9 +126,11 @@ async fn validators(State(shared): State<SharedRef>) -> Json<Value> {
     let s = lock(&shared);
     let st = s.chain.state();
     let active = s.chain.next_validators();
+    let total = active.total_power();
     let list: Vec<Value> = active
+        .members
         .iter()
-        .filter_map(|key| {
+        .filter_map(|(key, power)| {
             let op = st.staking().operator_of(key)?;
             let v = st.staking().validator(&op)?;
             let status = match v.status {
@@ -150,6 +152,11 @@ async fn validators(State(shared): State<SharedRef>) -> Json<Value> {
                 "max_commission_bps": v.max_commission_bps,
                 "epoch_signed": v.epoch_signed,
                 "epoch_expected": v.epoch_expected,
+                "voting_power": power,
+                "voting_power_bps": u128::from(*power)
+                    .saturating_mul(10_000)
+                    .checked_div(total)
+                    .unwrap_or(0),
             }))
         })
         .collect();

@@ -8,8 +8,8 @@ use thiserror::Error;
 use uturoa_core::{
     Account, Address, Amount, Authorization, CommitCertificate, CoreError, Hash,
     MAX_BATCH_PAYMENTS, MAX_ISSUANCE_GAP_MS, MAX_SUPPLY, MIN_BASE_FEE_PER_BYTE, MIN_RESERVE,
-    MINT_PHASE_MS, MintShare, Params, PublicKey, SignedTransaction, TxBody, ValidatorInfo, encode,
-    forge_amount, mint_amount,
+    MINT_PHASE_MS, MintShare, Params, PublicKey, SignedTransaction, TxBody, ValidatorInfo,
+    ValidatorSet, encode, forge_amount, mint_amount,
 };
 use uturoa_crypto::{Domain, hash_tagged, merkle_root};
 
@@ -188,7 +188,7 @@ impl State {
     }
 
     /// Clés des validateurs du prochain bloc, dans l'ordre du consensus.
-    pub fn next_validators(&self) -> Vec<PublicKey> {
+    pub fn next_validators(&self) -> ValidatorSet {
         self.staking.set_at(self.height.saturating_add(1))
     }
 

@@ -8,11 +8,10 @@
 //! nouveau moteur pour la hauteur suivante.
 
 use crate::evidence::Evidence;
-use crate::header::proposer_index;
 use crate::messages::{Proposal, SignedProposal, SignedVote};
 use std::collections::{BTreeMap, BTreeSet};
-use uturoa_core::{Block, CommitCertificate, Params, Vote, VoteKind, quorum};
-use uturoa_crypto::{Hash, PublicKey};
+use uturoa_core::{Block, CommitCertificate, Params, ValidatorSet, Vote, VoteKind};
+use uturoa_crypto::Hash;
 
 /// Vérification du contenu d'un bloc, fournie par le nœud : chaînage de
 /// l'en-tête, horodatage, exécution de l'état.
@@ -67,7 +66,7 @@ enum Step {
 pub struct Engine {
     chain_id: String,
     height: u64,
-    validators: Vec<PublicKey>,
+    validators: ValidatorSet,
     /// Notre indice, si nous sommes validateur.
     me: Option<u16>,
     params: Params,
@@ -111,7 +110,7 @@ impl Engine {
     pub fn new(
         chain_id: impl Into<String>,
         height: u64,
-        validators: Vec<PublicKey>,
+        validators: ValidatorSet,
         me: Option<u16>,
         params: Params,
     ) -> Self {
@@ -249,15 +248,15 @@ impl Engine {
     // ── Réception ───────────────────────────────────────────────────────────
 
     fn is_proposer(&self, round: u32) -> bool {
-        self.me.is_some() && proposer_index(self.height, round, self.validators.len()) == self.me
+        self.me.is_some() && self.validators.proposer(self.height, round) == self.me
     }
 
     fn accept_proposal(&mut self, sp: SignedProposal) -> bool {
         let p = &sp.proposal;
-        let Some(proposer) = proposer_index(self.height, p.round, self.validators.len()) else {
+        let Some(proposer) = self.validators.proposer(self.height, p.round) else {
             return false;
         };
-        let Some(key) = self.validators.get(usize::from(proposer)) else {
+        let Some(key) = self.validators.key(proposer) else {
             return false;
         };
         let h = &p.block.header;
@@ -297,7 +296,7 @@ impl Engine {
         if vote.chain_id != self.chain_id || vote.height != self.height {
             return false;
         }
-        let Some(key) = self.validators.get(usize::from(sv.validator)) else {
+        let Some(key) = self.validators.key(sv.validator) else {
             return false;
         };
         let target = vote.block_hash;
@@ -333,31 +332,33 @@ impl Engine {
 
     // ── Outils ──────────────────────────────────────────────────────────────
 
-    fn quorum(&self) -> usize {
-        quorum(self.validators.len())
-    }
-
-    /// Plus d'un tiers des validateurs : `n − quorum + 1`.
-    fn one_third(&self) -> usize {
-        self.validators
-            .len()
-            .saturating_sub(self.quorum())
-            .saturating_add(1)
-    }
-
     fn votes_of(&self, round: u32, kind: VoteKind) -> Option<&VotesByValidator> {
         self.votes.get(&(round, kind as u8))
     }
 
-    /// Nombre de validateurs ayant voté pour `target`.
-    fn count(&self, round: u32, kind: VoteKind, target: Option<Hash>) -> usize {
+    /// Poids des validateurs ayant voté pour `target`.
+    fn power_for(&self, round: u32, kind: VoteKind, target: Option<Hash>) -> u128 {
         self.votes_of(round, kind).map_or(0, |m| {
-            m.values().filter(|t| t.contains_key(&target)).count()
+            self.validators.power_of(
+                m.iter()
+                    .filter(|(_, t)| t.contains_key(&target))
+                    .map(|(i, _)| i),
+            )
         })
     }
 
-    fn count_any(&self, round: u32, kind: VoteKind) -> usize {
-        self.votes_of(round, kind).map_or(0, BTreeMap::len)
+    /// Quorum (plus des 2/3 du poids) de votes pour `target`.
+    fn quorum_for(&self, round: u32, kind: VoteKind, target: Option<Hash>) -> bool {
+        self.validators
+            .is_quorum(self.power_for(round, kind, target))
+    }
+
+    /// Quorum de votes quelconques.
+    fn quorum_any(&self, round: u32, kind: VoteKind) -> bool {
+        self.votes_of(round, kind).is_some_and(|m| {
+            self.validators
+                .is_quorum(self.validators.power_of(m.keys()))
+        })
     }
 
     fn is_valid(&mut self, hash: Hash, v: &mut impl BlockValidator) -> bool {
@@ -450,12 +451,11 @@ impl Engine {
 
     /// L49 : proposition + quorum de precommits pour elle, dans n'importe quel round.
     fn try_decide(&mut self, v: &mut impl BlockValidator, out: &mut Vec<Action>) -> bool {
-        let q = self.quorum();
         let candidates: Vec<(u32, Hash)> = self
             .proposals
             .iter()
             .map(|(r, (h, _))| (*r, *h))
-            .filter(|(r, h)| self.count(*r, VoteKind::Precommit, Some(*h)) >= q)
+            .filter(|(r, h)| self.quorum_for(*r, VoteKind::Precommit, Some(*h)))
             .collect();
         for (round, hash) in candidates {
             if !self.is_valid(hash, v) {
@@ -486,22 +486,24 @@ impl Engine {
         false
     }
 
-    /// L55 : plus d'un tiers des validateurs sont déjà dans un round supérieur.
+    /// L55 : plus d'un tiers du poids est déjà dans un round supérieur.
     fn try_skip_round(&mut self, out: &mut Vec<Action>) -> bool {
-        let threshold = self.one_third();
         let mut senders: BTreeMap<u32, BTreeSet<u16>> = BTreeMap::new();
         for ((round, _), m) in self.votes.range((self.round.saturating_add(1), 0)..) {
             senders.entry(*round).or_default().extend(m.keys());
         }
         for round in self.proposals.keys().filter(|r| **r > self.round) {
-            if let Some(p) = proposer_index(self.height, *round, self.validators.len()) {
+            if let Some(p) = self.validators.proposer(self.height, *round) {
                 senders.entry(*round).or_default().insert(p);
             }
         }
         let target = senders
             .iter()
             .rev()
-            .find(|(_, s)| s.len() >= threshold)
+            .find(|(_, s)| {
+                self.validators
+                    .is_one_third(self.validators.power_of(s.iter()))
+            })
             .map(|(r, _)| *r);
         match target {
             Some(round) => {
@@ -529,7 +531,7 @@ impl Engine {
             None => self.locked.is_none_or(|(_, lh)| lh == hash),
             // L28 : re-proposition justifiée par un quorum de prevotes au round `vr`.
             Some(vr) => {
-                if self.count(vr, VoteKind::Prevote, Some(hash)) < self.quorum() {
+                if !self.quorum_for(vr, VoteKind::Prevote, Some(hash)) {
                     return false;
                 }
                 self.locked.is_none_or(|(lr, lh)| lr <= vr || lh == hash)
@@ -549,9 +551,7 @@ impl Engine {
         let Some((hash, _)) = self.proposals.get(&self.round).copied() else {
             return false;
         };
-        if self.count(self.round, VoteKind::Prevote, Some(hash)) < self.quorum()
-            || !self.is_valid(hash, v)
-        {
+        if !self.quorum_for(self.round, VoteKind::Prevote, Some(hash)) || !self.is_valid(hash, v) {
             return false;
         }
         self.l36_done.insert(self.round);
@@ -566,9 +566,7 @@ impl Engine {
 
     /// L44 : quorum de prevotes nil.
     fn try_precommit_nil(&mut self, out: &mut Vec<Action>) -> bool {
-        if self.step != Step::Prevote
-            || self.count(self.round, VoteKind::Prevote, None) < self.quorum()
-        {
+        if self.step != Step::Prevote || !self.quorum_for(self.round, VoteKind::Prevote, None) {
             return false;
         }
         self.cast(VoteKind::Precommit, None, out);
@@ -578,16 +576,15 @@ impl Engine {
 
     /// L34 et L47 : délais après un quorum de votes quelconques.
     fn try_schedule_timeouts(&mut self, out: &mut Vec<Action>) -> bool {
-        let q = self.quorum();
         let r = self.round;
         if self.step == Step::Prevote
-            && self.count_any(r, VoteKind::Prevote) >= q
+            && self.quorum_any(r, VoteKind::Prevote)
             && self.prevote_timeout_set.insert(r)
         {
             self.schedule(TimeoutKind::Prevote, r, out);
             return true;
         }
-        if self.count_any(r, VoteKind::Precommit) >= q && self.precommit_timeout_set.insert(r) {
+        if self.quorum_any(r, VoteKind::Precommit) && self.precommit_timeout_set.insert(r) {
             self.schedule(TimeoutKind::Precommit, r, out);
             return true;
         }

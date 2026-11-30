@@ -52,6 +52,7 @@ fn certify(chain: &Chain, block: &Block, kps: &[KeyPair]) -> CommitCertificate {
     };
     let set = chain.next_validators();
     let signatures = set
+        .keys()
         .iter()
         .enumerate()
         .map(|(i, key)| {

@@ -60,13 +60,32 @@ frappe), `utu/commit` (certificat du bloc précédent).
   parts de frappe. `tx_root` est la racine de Merkle des identifiants des
   transactions puis des parts, dans l'ordre du bloc.
 
-### 4.1 Vote à poids égal
+### 4.1 Vote pondéré par le stake (ADR 0005)
 
-Le moteur de consensus compte les votes **à poids égal** : chaque validateur
-actif pèse `1 / n`, et le quorum est `⌊2n/3⌋ + 1` validateurs. Le stake sert
-à **sélectionner** les validateurs et à **partager** les récompenses, pas à
-pondérer le vote. Avec au moins 10 validateurs actifs, aucun ne pèse plus de
-10 % du vote.
+Chaque validateur actif a un **poids de vote** :
+
+- phase 1 : 1 pour chaque validateur d'amorçage ;
+- phase 2 : son stake total (propre et délégué) en pièces entières, au moins
+  1. Le poids est figé quand l'ensemble est calculé (à chaque fin d'époque,
+  ou plus tôt si un validateur sort de l'ensemble).
+
+Règles du moteur, toutes comptées **en poids** :
+
+- **quorum** : strictement plus des 2/3 du poids total ;
+- **saut de round** (règle L55) : strictement plus d'un tiers du poids ;
+- **proposeur** du round `r` à la hauteur `h` : on tire
+  `x = ((h + r) × φ mod 2⁶⁴) × poids total / 2⁶⁴`, avec
+  `φ = 0x9E3779B97F4A7C15`, et on prend le validateur dont l'intervalle de
+  poids cumulé contient `x`. La suite est équirépartie : chacun propose en
+  proportion de son poids, sans état ni aléa manipulable.
+
+L'ensemble engagé dans l'en-tête (`validators_hash`) contient les clés **et**
+les poids. Un certificat est valide si ses signataires distincts pèsent
+strictement plus des 2/3 du poids de l'ensemble de sa hauteur.
+
+Conséquence à surveiller : un validateur qui dépasse un tiers du poids peut à
+lui seul bloquer la chaîne. Un plafond de poids par validateur reste à
+étudier.
 
 Tout changement d'ensemble décidé au bloc `h` prend effet au bloc `h + 2`.
 
@@ -128,9 +147,10 @@ contre l'ensemble de la hauteur de la faute, jusqu'à 21 jours après) :
 - exclusion définitive ; les délégations restantes partent en restitution ;
 - une même preuve n'est sanctionnée qu'une fois.
 
-**Mise à jour du protocole** : à chaque fin d'époque, si plus des 2/3 des
-validateurs actifs ont signalé (`SignalUpgrade`) la version suivante, elle
-devient la version en vigueur.
+**Mise à jour du protocole** : à chaque fin d'époque, si les validateurs de
+l'ensemble en vigueur qui ont signalé (`SignalUpgrade`) la version suivante
+pèsent plus des 2/3 du poids, elle devient la version en vigueur. Le délai
+d'activation de l'ADR 0006 reste à ajouter.
 
 ## 5. Phase 1 : la frappe
 
