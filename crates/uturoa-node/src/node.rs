@@ -594,6 +594,11 @@ pub async fn run(
                 for msg in r.own.iter().chain(r.previous.iter()) {
                     s.broadcast(msg.clone());
                 }
+                // Preuve de notre verrou : sans elle, un pair redémarré ne
+                // peut pas accepter la re-proposition du bloc verrouillé.
+                for vote in r.engine.proof_of_lock() {
+                    s.broadcast(NetMessage::Vote(vote));
+                }
             }
             _ = shutdown.changed() => return Ok(()),
         }

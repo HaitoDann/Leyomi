@@ -169,6 +169,25 @@ impl Engine {
         self.round
     }
 
+    /// Preuve de verrou : les prévotes reçues pour notre bloc « valide »
+    /// (round `vr`, bloc `h`), qui justifient sa re-proposition avec
+    /// `pol_round = vr`. Le nœud les rediffuse : un pair redémarré, ou qui les
+    /// a manquées, ne peut sinon jamais accepter cette re-proposition (règle
+    /// L28), et la hauteur reste bloquée. Tendermint fait de même en
+    /// renvoyant aux pairs les votes qui leur manquent.
+    pub fn proof_of_lock(&self) -> Vec<SignedVote> {
+        let Some((vr, hash)) = self.valid else {
+            return Vec::new();
+        };
+        self.votes_of(vr, VoteKind::Prevote)
+            .map(|m| {
+                m.values()
+                    .filter_map(|t| t.get(&Some(hash)).cloned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     pub fn is_decided(&self) -> bool {
         self.decided
     }
