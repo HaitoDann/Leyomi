@@ -112,6 +112,52 @@ pub struct Staking {
     pub(crate) dirty: bool,
 }
 
+/// Poids de vote maximal d'un validateur, en pourcentage du poids total
+/// (ADR 0005) : la panne de deux validateurs au plafond (30 %) laisse le
+/// quorum atteignable.
+pub const MAX_POWER_PERCENT: u64 = 15;
+
+/// Plafonne les poids à [`MAX_POWER_PERCENT`] du total **après** plafonnement
+/// (remplissage par le haut) : les `k` plus gros reçoivent tous le même poids
+/// `x = 15 % × (k·x + reste)`, soit `x = 15 · reste / (100 − 15·k)`.
+/// Avec moins de 7 validateurs le plafond est inatteignable : poids égaux.
+pub(crate) fn cap_powers(set: &mut [(Address, u64)]) {
+    let cap = u128::from(MAX_POWER_PERCENT);
+    let n = u128::try_from(set.len()).unwrap_or(u128::MAX);
+    if n.saturating_mul(cap) < 100 {
+        for (_, p) in set.iter_mut() {
+            *p = 1;
+        }
+        return;
+    }
+    let mut sorted: Vec<u128> = set.iter().map(|(_, p)| u128::from(*p)).collect();
+    sorted.sort_unstable_by(|a, b| b.cmp(a));
+    let total: u128 = sorted.iter().sum();
+    let mut capped_sum = 0u128;
+    for k in 0..sorted.len() {
+        let rest = total.saturating_sub(capped_sum);
+        let k128 = u128::try_from(k).unwrap_or(u128::MAX);
+        let den = 100u128.saturating_sub(cap.saturating_mul(k128));
+        if den == 0 {
+            break;
+        }
+        let x = cap.saturating_mul(rest).checked_div(den).unwrap_or(0);
+        let next = sorted.get(k).copied().unwrap_or(0);
+        if next <= x {
+            if k > 0 {
+                let x = u64::try_from(x).unwrap_or(u64::MAX).max(1);
+                for (_, p) in set.iter_mut() {
+                    if u128::from(*p) > u128::from(x) {
+                        *p = x;
+                    }
+                }
+            }
+            return;
+        }
+        capped_sum = capped_sum.saturating_add(next);
+    }
+}
+
 fn info_is_valid(info: &ValidatorInfo) -> bool {
     !info.name.is_empty()
         && info.name.len() <= MAX_NAME
@@ -224,6 +270,7 @@ impl Staking {
             // Pas assez de validateurs à stake : l'amorçage continue.
             return bootstrap;
         }
+        cap_powers(&mut chosen);
         chosen.sort();
         chosen
     }
@@ -480,8 +527,8 @@ impl State {
         let unpaid = pot.checked_sub(paid).ok_or("partage supérieur au pot")?;
         self.supply = self.supply.checked_sub(unpaid).ok_or("dépassement")?;
 
-        // Mise à jour du protocole : plus des 2/3 du poids de l'ensemble en
-        // vigueur prêts pour la suivante (ADR 0006).
+        // Mise à jour du protocole : adoptée quand plus des 2/3 du poids de
+        // l'ensemble en vigueur sont prêts pour la suivante (ADR 0006).
         let set = self.staking.set_at(height);
         let wanted = self.protocol_version.saturating_add(1);
         let ready: u128 = set
@@ -496,8 +543,12 @@ impl State {
             })
             .map(|(_, p)| u128::from(*p))
             .sum();
-        if !set.is_empty() && set.is_quorum(ready) {
-            self.protocol_version = wanted;
+        if self.pending_upgrade.is_none() && !set.is_empty() && set.is_quorum(ready) {
+            // Adoptée : elle entre en vigueur après le délai (ADR 0006).
+            let at = self
+                .last_time_ms
+                .saturating_add(crate::state::UPGRADE_DELAY_MS);
+            self.pending_upgrade = Some((wanted, at));
         }
 
         for v in self.staking.validators.values_mut() {
@@ -803,5 +854,67 @@ impl State {
             .values()
             .chain(self.staking.unbonding.values())
             .try_fold(0u64, |acc, v| acc.checked_add(*v))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn powers(p: &[u64]) -> Vec<u64> {
+        let mut set: Vec<(Address, u64)> = p
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (Address::from_bytes([i as u8; 20]), *p))
+            .collect();
+        cap_powers(&mut set);
+        set.into_iter().map(|(_, p)| p).collect()
+    }
+
+    fn max_share(p: &[u64]) -> f64 {
+        let total: u64 = p.iter().sum();
+        *p.iter().max().unwrap() as f64 / total as f64
+    }
+
+    #[test]
+    fn small_sets_get_equal_power() {
+        assert_eq!(powers(&[900, 50, 30, 20]), [1, 1, 1, 1]);
+        assert_eq!(powers(&[5, 4, 3, 2, 1, 1]), [1; 6]);
+    }
+
+    #[test]
+    fn balanced_sets_are_unchanged() {
+        let p = [10_000; 10];
+        assert_eq!(powers(&p), p);
+    }
+
+    #[test]
+    fn whales_are_capped_at_fifteen_percent() {
+        let cases: [&[u64]; 4] = [
+            &[1_000_000, 10_000, 10_000, 10_000, 10_000, 10_000, 10_000],
+            &[
+                500_000, 400_000, 20_000, 20_000, 20_000, 20_000, 20_000, 20_000,
+            ],
+            &[
+                90, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1,
+            ],
+            &[
+                30_000, 25_000, 20_000, 15_000, 10_000, 10_000, 10_000, 10_000, 10_000,
+            ],
+        ];
+        for c in cases {
+            let p = powers(c);
+            assert!(max_share(&p) <= 0.15 + 1e-9, "{c:?} -> {p:?}");
+            // L'ordre est conservé et les petits ne bougent pas.
+            for (a, b) in c.iter().zip(&p) {
+                assert!(b <= a);
+            }
+        }
+        // Deux validateurs au plafond qui tombent laissent plus des 2/3.
+        let p = powers(&[
+            500_000, 400_000, 20_000, 20_000, 20_000, 20_000, 20_000, 20_000,
+        ]);
+        let total: u64 = p.iter().sum();
+        assert!((total - p[0] - p[1]) * 3 > total * 2, "{p:?}");
     }
 }

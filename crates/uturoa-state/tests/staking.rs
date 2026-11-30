@@ -247,17 +247,38 @@ fn switch_to_proof_of_stake_at_phase_end() {
     let expected: BTreeSet<PublicKey> = stakers.iter().map(KeyPair::public_key).collect();
     assert_eq!(pos, expected);
     assert!(!pos.contains(&small.public_key()));
-    // Phase 1 : poids égaux. Après la bascule : poids = stake total en pièces.
+    // Phase 1 : poids égaux. Après la bascule, avec 5 validateurs, le
+    // plafond de 15 % est inatteignable : poids égaux aussi.
     for (_, p) in &net.s.staking().set_at(phase_end).members {
         assert_eq!(*p, 1);
     }
-    for (key, p) in &net.s.staking().set_at(phase_end + 1).members {
-        let op = net.s.staking().operator_of(key).unwrap();
-        let v = net.s.staking().validator(&op).unwrap();
-        assert_eq!(*p, v.total_stake() / uturoa_core::UNITS_PER_COIN);
-        assert!(*p >= 10_000);
+    for (_, p) in &net.s.staking().set_at(phase_end + 1).members {
+        assert_eq!(*p, 1);
     }
     // Les blocs suivants sont signés par le nouvel ensemble.
+    net.run_to(phase_end + 10);
+}
+
+#[test]
+fn voting_power_follows_stake_under_the_cap() {
+    let phase_end = 30;
+    let (mut net, _) = Net::new(4, phase_end);
+    // Une baleine (200 000 pièces) et 7 validateurs de 10 000 à 10 006.
+    let whale = net.join("baleine", 210_000, 200_000);
+    let small: Vec<KeyPair> = (0..7)
+        .map(|i| net.join(&format!("v{i}"), 20_000 + i, 10_000 + i))
+        .collect();
+    net.run_to(phase_end + 1);
+    let set = net.s.staking().set_at(phase_end + 1);
+    assert_eq!(set.len(), 8);
+    let total = set.total_power();
+    let whale_power = set.power(set.index_of(&whale.public_key()).unwrap());
+    // Plafonnée à 15 % du total, mais toujours la plus lourde.
+    assert!(u128::from(whale_power) * 100 <= total * 15);
+    for k in &small {
+        let p = set.power(set.index_of(&k.public_key()).unwrap());
+        assert!(p >= 10_000 && p < whale_power, "{p}");
+    }
     net.run_to(phase_end + 10);
 }
 
@@ -341,7 +362,21 @@ fn upgrade_activates_when_more_than_two_thirds_signal() {
         net.step(&[sig]).unwrap();
     }
     net.run_to(EPOCH_BLOCKS);
+    // Adoptée en fin d'époque, active 14 jours plus tard (blocs de 12 s).
+    assert_eq!(net.s.protocol_version, 1);
+    let delay_blocks = 14 * 7_200;
+    assert_eq!(
+        net.s.pending_upgrade(),
+        Some((
+            2,
+            (EPOCH_BLOCKS + delay_blocks) * uturoa_core::TARGET_BLOCK_MS
+        ))
+    );
+    net.run_to(EPOCH_BLOCKS + delay_blocks - 1);
+    assert_eq!(net.s.protocol_version, 1);
+    net.step(&[]).unwrap();
     assert_eq!(net.s.protocol_version, 2);
+    assert_eq!(net.s.pending_upgrade(), None);
 }
 
 #[test]

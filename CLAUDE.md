@@ -29,8 +29,9 @@ Monnaie minimaliste en Rust : une seule fonction, envoyer de la valeur.
   des validateurs.
 - Phase 2 : preuve d'enjeu avec délégation. Vote **pondéré par le stake**
   (quorum et proposeur en poids, ADR 0005) entre les 21 validateurs les
-  mieux classés par stake (10 000 pièces de stake propre au minimum) ; commission sous un plafond déclaré à l'inscription (hausse
-  d'1 point par jour au plus) ; forge partagée chaque jour ;
+  mieux classés par stake (10 000 pièces de stake propre au minimum) ;
+  commission sous un plafond déclaré à l'inscription (hausse d'1 point par
+  jour au plus) ; forge partagée chaque jour ;
   économie « melt & forge » (`forge = min(réservoir × Δt / 50 ans,
   offre × 8 % × Δt / an)`, frais 80 % fondus et 20 % au proposeur).
 - Consensus BFT de type **Tendermint**. Ce n'est pas un algorithme maison :
@@ -101,7 +102,8 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
   modifications au lot 5 (nœud).
 - Le vote est pondéré : `ValidatorSet` (clés et poids) dans `uturoa-core`.
   Phase 1 : poids 1 ; phase 2 : stake total en pièces, figé à chaque calcul
-  de l'ensemble. Pas encore de plafond de poids par validateur.
+  de l'ensemble, plafonné à 15 % du total (poids égaux sous 7 validateurs,
+  ADR 0010). Une mise à jour adoptée entre en vigueur 14 jours après.
 - `Leave` est définitif : un opérateur parti ne peut pas se réinscrire avec
   la même adresse.
 - Pour répéter la bascule sans un an de blocs : `mint_phase_blocks` dans la

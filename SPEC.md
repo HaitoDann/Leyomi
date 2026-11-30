@@ -68,6 +68,10 @@ Chaque validateur actif a un **poids de vote** :
 - phase 2 : son stake total (propre et délégué) en pièces entières, au moins
   1. Le poids est figé quand l'ensemble est calculé (à chaque fin d'époque,
   ou plus tôt si un validateur sort de l'ensemble).
+- **plafond** (ADR 0010) : aucun poids ne dépasse 15 % du total après
+  plafonnement (les plus gros reçoivent tous le même poids
+  `x = 15 × reste / (100 − 15·k)`) ; avec moins de 7 validateurs, poids
+  égaux. Les récompenses restent au prorata du stake réel.
 
 Règles du moteur, toutes comptées **en poids** :
 
@@ -83,9 +87,8 @@ L'ensemble engagé dans l'en-tête (`validators_hash`) contient les clés **et**
 les poids. Un certificat est valide si ses signataires distincts pèsent
 strictement plus des 2/3 du poids de l'ensemble de sa hauteur.
 
-Conséquence à surveiller : un validateur qui dépasse un tiers du poids peut à
-lui seul bloquer la chaîne. Un plafond de poids par validateur reste à
-étudier.
+Grâce au plafond, la panne de deux validateurs au plafond (30 %) laisse le
+quorum atteignable.
 
 Tout changement d'ensemble décidé au bloc `h` prend effet au bloc `h + 2`.
 
@@ -149,8 +152,9 @@ contre l'ensemble de la hauteur de la faute, jusqu'à 21 jours après) :
 
 **Mise à jour du protocole** : à chaque fin d'époque, si les validateurs de
 l'ensemble en vigueur qui ont signalé (`SignalUpgrade`) la version suivante
-pèsent plus des 2/3 du poids, elle devient la version en vigueur. Le délai
-d'activation de l'ADR 0006 reste à ajouter.
+pèsent plus des 2/3 du poids, elle est **adoptée**. Elle entre en vigueur au
+premier bloc dont l'horodatage dépasse celui de l'adoption de **14 jours**
+(ADR 0006). Une seule mise à jour peut être en attente à la fois.
 
 ## 5. Phase 1 : la frappe
 

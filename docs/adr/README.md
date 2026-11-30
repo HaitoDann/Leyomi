@@ -15,3 +15,4 @@ remplace.
 | 0007 | [Frais : minimum ajusté par les validateurs, et congestion](0007-frais.md) | acceptée |
 | 0008 | [Paiements verrouillés par condition (HTLC), sans pont](0008-htlc.md) | acceptée |
 | 0009 | [Bascule progressive et conditionnée vers la preuve d'enjeu](0009-bascule-pos.md) | acceptée |
+| 0010 | [Plafond de poids de vote à 15 % par validateur](0010-plafond-de-poids.md) | acceptée |

@@ -108,7 +108,14 @@ pub struct State {
     pub(crate) issuance_speedup: u64,
     /// Frais de base par octet pour le prochain bloc.
     pub(crate) base_fee_per_byte: Amount,
+    /// Mise à jour adoptée, en attente d'activation : `(version, horodatage
+    /// à partir duquel elle s'applique)` (ADR 0006).
+    pub(crate) pending_upgrade: Option<(u32, u64)>,
 }
+
+/// Délai entre l'adoption d'une version et son entrée en vigueur : 14 jours,
+/// pour laisser les opérateurs mettre à jour leurs nœuds (ADR 0006).
+pub const UPGRADE_DELAY_MS: u64 = 14 * uturoa_core::MS_PER_DAY;
 
 /// Temps compté pour un bloc : l'écart avec le bloc précédent, borné par
 /// [`MAX_ISSUANCE_GAP_MS`]. Le premier bloc ne compte rien.
@@ -158,6 +165,7 @@ impl State {
             mint_elapsed_ms: 0,
             issuance_speedup: 1,
             base_fee_per_byte: MIN_BASE_FEE_PER_BYTE,
+            pending_upgrade: None,
         };
         state.add_bootstrap(bootstrap);
         state
@@ -212,6 +220,11 @@ impl State {
         &self.mint
     }
 
+    /// Mise à jour adoptée en attente : `(version, horodatage d'activation)`.
+    pub fn pending_upgrade(&self) -> Option<(u32, u64)> {
+        self.pending_upgrade
+    }
+
     pub fn base_fee_per_byte(&self) -> Amount {
         self.base_fee_per_byte
     }
@@ -257,6 +270,7 @@ impl State {
             self.last_time_ms,
             self.mint_elapsed_ms,
             self.issuance_speedup,
+            self.pending_upgrade,
             merkle_root(&leaves),
         );
         hash_tagged(Domain::State, &encode(&globals))
@@ -346,6 +360,12 @@ impl State {
         next.jail_absent(height);
         if height.checked_rem(EPOCH_BLOCKS) == Some(0) {
             next.close_epoch(height).map_err(BlockError::Internal)?;
+        }
+        if let Some((version, at)) = next.pending_upgrade {
+            if next.last_time_ms >= at {
+                next.protocol_version = version;
+                next.pending_upgrade = None;
+            }
         }
         let (phase_end, max_active) = (next.phase_end, next.params.max_active_validators);
         next.staking.rotate(height, phase_end, max_active);
