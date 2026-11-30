@@ -5,10 +5,10 @@ use crate::genesis_file::GenesisFile;
 use crate::store::Store;
 use anyhow::{Context, Result, anyhow, bail};
 use std::path::Path;
-use uturoa_consensus::check_header_link;
+use uturoa_consensus::{SignedVote, check_header_link};
 use uturoa_core::{
     Address, Block, BlockHeader, CommitCertificate, Hash, MintShare, Presence, SignedTransaction,
-    ValidatorSet, encode,
+    ValidatorSet, VoteKind, encode,
 };
 use uturoa_crypto::{Domain, hash_tagged};
 use uturoa_state::{BlockInput, PowHasher, State};
@@ -333,6 +333,46 @@ impl Chain {
         self.state = state;
         self.last_header = Some(block.header);
         Ok(())
+    }
+
+    /// Précommit arrivé après la décision du dernier bloc validé : s'il est
+    /// valide et nouveau, il est ajouté au certificat stocké, inclus dans le
+    /// bloc suivant (`last_commit`). Sans cela, un validateur plus lent que
+    /// le quorum serait compté absent (présence, récompenses, bascule),
+    /// comme le fait aussi Tendermint.
+    pub fn add_late_precommit(&mut self, sv: &SignedVote) -> Result<bool> {
+        let h = self.state.height;
+        let v = &sv.vote;
+        if h == 0 || v.height != h || v.kind != VoteKind::Precommit {
+            return Ok(false);
+        }
+        let Some(mut commit) = self.store.commit(h)? else {
+            return Ok(false);
+        };
+        if v.chain_id != self.state.chain_id
+            || v.round != commit.round
+            || v.block_hash != Some(commit.block_hash)
+            || commit.signatures.iter().any(|(i, _)| *i == sv.validator)
+        {
+            return Ok(false);
+        }
+        let set = self.state.staking().set_at(h);
+        let Some(key) = set.key(sv.validator) else {
+            return Ok(false);
+        };
+        if !sv.verify(key) {
+            return Ok(false);
+        }
+        let at = commit
+            .signatures
+            .iter()
+            .position(|(i, _)| *i > sv.validator)
+            .unwrap_or(commit.signatures.len());
+        commit
+            .signatures
+            .insert(at, (sv.validator, sv.signature.clone()));
+        self.store.replace_commit(h, &commit)?;
+        Ok(true)
     }
 
     /// Valide définitivement un bloc, avec le certificat qui le prouve.

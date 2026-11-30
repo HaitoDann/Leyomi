@@ -53,7 +53,9 @@ frappe), `utu/commit` (certificat du bloc précédent).
   frappe par bloc et le diviseur de forge, sinon le calendrier d'émission
   change.
 - Chaque bloc porte le certificat du bloc précédent (`last_commit`), avec
-  toutes les signatures reçues. Il sert à mesurer la présence des validateurs.
+  toutes les signatures reçues : un nœud continue d'ajouter au certificat
+  stocké les précommits valides arrivés après la décision, jusqu'à la
+  construction du bloc suivant (comme Tendermint). Il sert à mesurer la présence des validateurs.
   Son empreinte `H("utu/commit" ‖ certificat)` est dans l'en-tête
   (`last_commit_hash`, zéros au premier bloc).
 - Contenu d'un bloc : l'en-tête, `last_commit`, les transactions, les parts
@@ -111,16 +113,33 @@ pas dans le quorum. L'état compte, par candidat et par époque, les blocs
 signés et attendus ; un candidat est **prêt** s'il a signé au moins 97 % des
 blocs des 3 dernières époques closes.
 
-Les règles ci-dessous sont celles en vigueur avant la bascule conditionnée
-et progressive de l'ADR 0009 (en cours) :
+**Bascule conditionnée** : la frappe s'arrête à la fin de la phase 1 quoi
+qu'il arrive. Ensuite, à chaque fin d'époque, la bascule **démarre** si au
+moins **7 candidats** hors amorçage sont prêts (stake propre d'au moins
+10 000 pièces et présence prête). Sinon, l'ensemble d'amorçage continue seul
+et la condition est revérifiée à l'époque suivante. Pendant ce report, la
+forge n'est versée à personne (les validateurs d'amorçage n'ont pas de stake)
+et retourne au réservoir. Si 7 candidats n'arrivent jamais, la chaîne reste
+en preuve d'autorité, sans émission.
 
-- Le premier bloc après la fin de la frappe est le premier validé par
-  l'ensemble à stake. La bascule ne change que la règle de sélection des
-  validateurs.
-- S'il y a moins de 4 candidats éligibles, les validateurs d'amorçage restent
-  en place jusqu'à ce qu'il y en ait assez.
-- Si la répartition du stake est jugée trop concentrée, une version de
-  protocole publiée avant la hauteur prévue peut repousser la bascule.
+**Transition progressive** (30 étapes, une par époque au plus) :
+
+- étape `k` (1 à 29) : l'ensemble est l'union des validateurs d'amorçage et
+  des validateurs à stake retenus (§4.4). Le poids total de l'amorçage vaut
+  `S × (30 − k) / k`, `S` étant le poids des validateurs à stake (plafonné,
+  §4.1), partagé à parts égales : l'amorçage pèse donc `(30 − k) / 30` du
+  total ;
+- à chaque fin d'époque, l'étape avance si les validateurs à stake de
+  l'ensemble en vigueur présents (au moins 97 % de signatures sur l'époque)
+  pèsent plus des 2/3 du poids à stake ; sinon elle attend, sans retour en
+  arrière ;
+- après l'étape 29, la transition est **terminée** : l'ensemble ne contient
+  plus que les validateurs à stake. S'il en reste moins de 4, l'ensemble
+  d'amorçage revient.
+- Les validateurs d'amorçage ne sont jamais mis à l'écart pour absence.
+
+En cas d'échec total, la procédure d'urgence (redémarrage coordonné) est
+décrite dans `docs/BASCULE-URGENCE.md`.
 
 ### 4.4 Phase 2 : preuve d'enjeu
 

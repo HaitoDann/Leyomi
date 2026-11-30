@@ -33,6 +33,11 @@ pub struct GenesisFile {
     /// l'utiliser pour le réseau principal.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub issuance_speedup: Option<u64>,
+    /// Durée d'une époque en blocs, pour **répéter la bascule** progressive
+    /// (30 époques) sur un réseau d'essai. Absent : 7 200 blocs. Ne jamais
+    /// l'utiliser pour le réseau principal.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub epoch_blocks: Option<u64>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -103,6 +108,12 @@ impl GenesisFile {
                 bail!("l'accélération de l'émission doit valoir au moins 1");
             }
             state.set_issuance_speedup_for_tests(speedup);
+        }
+        if let Some(blocks) = self.epoch_blocks {
+            if blocks == 0 {
+                bail!("une époque doit durer au moins un bloc");
+            }
+            state.set_epoch_blocks_for_tests(blocks);
         }
         Ok(state)
     }

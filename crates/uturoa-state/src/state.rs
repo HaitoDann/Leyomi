@@ -115,6 +115,8 @@ pub struct State {
     /// Mise à jour adoptée, en attente d'activation : `(version, horodatage
     /// à partir duquel elle s'applique)` (ADR 0006).
     pub(crate) pending_upgrade: Option<(u32, u64)>,
+    /// Durée d'une époque en blocs : `EPOCH_BLOCKS`, sauf réseaux d'essai.
+    pub(crate) epoch_blocks: u64,
 }
 
 /// Délai entre l'adoption d'une version et son entrée en vigueur : 14 jours,
@@ -170,6 +172,7 @@ impl State {
             issuance_speedup: 1,
             base_fee_per_byte: MIN_BASE_FEE_PER_BYTE,
             pending_upgrade: None,
+            epoch_blocks: EPOCH_BLOCKS,
         };
         state.add_bootstrap(bootstrap);
         state
@@ -188,6 +191,24 @@ impl State {
     #[doc(hidden)]
     pub fn set_issuance_speedup_for_tests(&mut self, speedup: u64) {
         self.issuance_speedup = speedup.max(1);
+    }
+
+    /// Bascule immédiate à la fin de la phase, sans condition ni transition
+    /// (réseaux d'essai seulement). Jamais utilisé par le protocole.
+    #[doc(hidden)]
+    pub fn set_instant_switch_for_tests(&mut self) {
+        self.staking.instant_switch = true;
+    }
+
+    /// Époques plus courtes, pour répéter la bascule (réseaux d'essai
+    /// seulement). Jamais utilisé par le protocole.
+    #[doc(hidden)]
+    pub fn set_epoch_blocks_for_tests(&mut self, blocks: u64) {
+        self.epoch_blocks = blocks.max(1);
+    }
+
+    pub fn epoch_blocks(&self) -> u64 {
+        self.epoch_blocks
     }
 
     /// Dernier bloc de la phase 1 (`u64::MAX` tant qu'il n'est pas connu).
@@ -275,6 +296,7 @@ impl State {
             self.mint_elapsed_ms,
             self.issuance_speedup,
             self.pending_upgrade,
+            self.epoch_blocks,
             merkle_root(&leaves),
         );
         hash_tagged(Domain::State, &encode(&globals))
@@ -364,7 +386,7 @@ impl State {
         next.release_unbonding(height)
             .map_err(BlockError::Internal)?;
         next.jail_absent(height);
-        if height.checked_rem(EPOCH_BLOCKS) == Some(0) {
+        if height.checked_rem(next.epoch_blocks) == Some(0) {
             next.close_epoch(height).map_err(BlockError::Internal)?;
         }
         if let Some((version, at)) = next.pending_upgrade {
@@ -373,8 +395,12 @@ impl State {
                 next.pending_upgrade = None;
             }
         }
-        let (phase_end, max_active) = (next.phase_end, next.params.max_active_validators);
-        next.staking.rotate(height, phase_end, max_active);
+        let (phase_end, max_active, epoch) = (
+            next.phase_end,
+            next.params.max_active_validators,
+            next.epoch_blocks,
+        );
+        next.staking.rotate(height, phase_end, max_active, epoch);
 
         next.base_fee_per_byte = next_base_fee(
             next.base_fee_per_byte,

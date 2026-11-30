@@ -168,6 +168,7 @@ fn main() -> Result<()> {
                 block_interval_ms,
                 mint_phase_blocks,
                 issuance_speedup: None,
+                epoch_blocks: None,
             };
             let path = dir.join("genesis.json");
             genesis.save(&path)?;

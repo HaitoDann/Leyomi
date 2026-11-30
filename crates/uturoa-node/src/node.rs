@@ -440,6 +440,13 @@ impl Runner {
                         return;
                     }
                     if height < self.engine.height() {
+                        // Précommit tardif du dernier bloc validé : il
+                        // complète le certificat du prochain bloc.
+                        if let NetMessage::Vote(v) = &consensus {
+                            if height.saturating_add(1) == self.engine.height() {
+                                let _ = lock(&self.shared).chain.add_late_precommit(v);
+                            }
+                        }
                         return;
                     }
                     let s = lock(&self.shared);

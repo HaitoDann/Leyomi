@@ -37,6 +37,7 @@ fn setup(n: usize) -> (GenesisFile, Vec<KeyPair>) {
         block_interval_ms: None,
         mint_phase_blocks: None,
         issuance_speedup: None,
+        epoch_blocks: None,
     };
     (genesis, kps)
 }
@@ -224,4 +225,65 @@ fn snapshot_is_installed_by_a_fresh_node_and_tampering_is_refused() {
     drop(b);
     let b = Chain::open(dst.path(), &genesis, Box::new(FakePow)).unwrap();
     assert_eq!(b.height(), 65);
+}
+
+/// Un précommit arrivé après la décision complète le certificat stocké, qui
+/// part dans le bloc suivant ; un précommit invalide ou en double est ignoré.
+#[test]
+fn late_precommits_complete_the_stored_certificate() {
+    use uturoa_consensus::SignedVote;
+    let dir = tempfile::tempdir().unwrap();
+    let (genesis, kps) = setup(4);
+    let mut chain = Chain::open(dir.path(), &genesis, Box::new(FakePow)).unwrap();
+    advance(&mut chain, &kps, 2, Address::from_bytes([7; 20]));
+    let block = chain
+        .build_block(0, vec![], vec![], vec![], 1_000 + 3 * 12_000)
+        .unwrap();
+    let mut cert = certify(&chain, &block, &kps);
+    let late = cert.signatures.remove(1);
+    chain.commit_block(block.clone(), cert).unwrap();
+    let h = chain.height();
+    let vote = Vote {
+        chain_id: "utu-test".into(),
+        kind: VoteKind::Precommit,
+        height: h,
+        round: 0,
+        block_hash: Some(block.hash()),
+    };
+    let set = chain.state().staking().set_at(h);
+    let kp_of = |i: u16| {
+        let key = set.key(i).unwrap();
+        kps.iter().find(|k| k.public_key() == *key).unwrap()
+    };
+    // Autre bloc, autre round, mauvaise clé : ignorés.
+    let mut other = vote.clone();
+    other.block_hash = Some([1; 32]);
+    assert!(
+        !chain
+            .add_late_precommit(&SignedVote::new(other, late.0, kp_of(late.0)))
+            .unwrap()
+    );
+    let mut round = vote.clone();
+    round.round = 1;
+    assert!(
+        !chain
+            .add_late_precommit(&SignedVote::new(round, late.0, kp_of(late.0)))
+            .unwrap()
+    );
+    let wrong = SignedVote::new(vote.clone(), late.0, &KeyPair::generate());
+    assert!(!chain.add_late_precommit(&wrong).unwrap());
+    // Le bon : ajouté, à sa place ; une seconde fois : ignoré.
+    let good = SignedVote::new(vote, late.0, kp_of(late.0));
+    assert!(chain.add_late_precommit(&good).unwrap());
+    assert!(!chain.add_late_precommit(&good).unwrap());
+    let stored = chain.store().commit(h).unwrap().unwrap();
+    assert_eq!(stored.signatures.len(), 4);
+    let indices: Vec<u16> = stored.signatures.iter().map(|(i, _)| *i).collect();
+    assert_eq!(indices, [0, 1, 2, 3]);
+    // Le bloc suivant porte le certificat complet et reste valide.
+    let next = chain
+        .build_block(0, vec![], vec![], vec![], 1_000 + 4 * 12_000)
+        .unwrap();
+    assert_eq!(next.last_commit.as_ref().unwrap().signatures.len(), 4);
+    assert!(chain.verify(&next, u64::MAX).is_ok());
 }

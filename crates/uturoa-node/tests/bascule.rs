@@ -5,10 +5,12 @@
     clippy::indexing_slicing
 )]
 
-//! Répétition complète, sur 8 nœuds réels : 4 validateurs d'amorçage, une
-//! phase de frappe raccourcie (500 blocs), un mineur qui finance 4 nouveaux
-//! validateurs, leur inscription avec 10 000 pièces de stake chacun, puis la
-//! bascule : au bloc 501, ce sont eux qui valident, et la chaîne continue.
+//! Répétition complète, sur 11 nœuds réels : 4 validateurs d'amorçage, une
+//! phase de frappe raccourcie (500 blocs), un mineur qui finance 7 nouveaux
+//! validateurs, leur inscription avec 10 000 pièces de stake chacun, leur
+//! présence comme observateurs, puis la bascule conditionnée et progressive
+//! (ADR 0009) sur 30 époques raccourcies à 20 blocs : à la fin, ce sont eux
+//! seuls qui valident, et la chaîne n'a jamais cessé d'avancer.
 //!
 //! Long (quelques minutes) : `cargo test -p uturoa-node --test bascule -- --ignored`.
 
@@ -26,9 +28,14 @@ use uturoa_node::network::NetMessage;
 use uturoa_node::node::{SharedRef, lock};
 use uturoa_node::service::{NodeConfig, RunningNode, launch, peer_id};
 use uturoa_state::PowHasher;
-use uturoa_state::staking::MIN_VALIDATOR_STAKE;
+use uturoa_state::staking::{MIN_VALIDATOR_STAKE, Transition};
 
 const PHASE: u64 = 500;
+/// Époques raccourcies : 30 étapes de transition en quelques minutes.
+const EPOCH: u64 = 20;
+/// Nouveaux validateurs : la bascule en exige au moins 7 prêts.
+const FRESH: usize = 7;
+const NODES: usize = 4 + FRESH;
 const CHAIN: &str = "utu-bascule";
 
 struct FakePow;
@@ -83,7 +90,7 @@ fn submit(shared: &SharedRef, key: &KeyPair, nonce: u64, body: TxBody) {
 async fn mint_fund_register_and_switch_to_proof_of_stake() {
     let dir = tempfile::tempdir().unwrap();
     let boot: Vec<KeyPair> = (0..4).map(|_| KeyPair::generate()).collect();
-    let fresh: Vec<KeyPair> = (0..4).map(|_| KeyPair::generate()).collect();
+    let fresh: Vec<KeyPair> = (0..FRESH).map(|_| KeyPair::generate()).collect();
     let all: Vec<KeyPair> = boot.iter().chain(fresh.iter()).cloned().collect();
     let genesis = GenesisFile {
         chain_id: CHAIN.into(),
@@ -96,11 +103,12 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
             .collect(),
         block_interval_ms: Some(200),
         mint_phase_blocks: Some(PHASE),
-        // Blocs d'au moins 200 ms : le temps compté va 150 fois plus vite
-        // (au moins 30 s par bloc, environ 140 pièces frappées par bloc).
-        issuance_speedup: Some(150),
+        // Blocs d'au moins 200 ms : le temps compté va 400 fois plus vite
+        // (au moins 80 s par bloc, environ 380 pièces frappées par bloc).
+        issuance_speedup: Some(400),
+        epoch_blocks: Some(EPOCH),
     };
-    let ports: Vec<u16> = (0..8)
+    let ports: Vec<u16> = (0..NODES)
         .map(|_| {
             std::net::TcpListener::bind("127.0.0.1:0")
                 .unwrap()
@@ -109,8 +117,10 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
                 .port()
         })
         .collect();
-    let dirs: Vec<PathBuf> = (0..8).map(|i| dir.path().join(format!("d{i}"))).collect();
-    let addrs: Vec<String> = (0..8)
+    let dirs: Vec<PathBuf> = (0..NODES)
+        .map(|i| dir.path().join(format!("d{i}")))
+        .collect();
+    let addrs: Vec<String> = (0..NODES)
         .map(|i| {
             format!(
                 "/ip4/127.0.0.1/tcp/{}/p2p/{}",
@@ -181,10 +191,11 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
         })
     };
 
-    // Assez de pièces pour 4 validateurs (10 000 pièces chacun, plus les frais).
+    // Assez de pièces pour 7 validateurs (10 000 pièces chacun, plus les frais).
     let per_validator = MIN_VALIDATOR_STAKE + 10 * UNITS_PER_COIN;
     wait_until("frappe suffisante", Duration::from_secs(300), || {
-        lock(&n0).chain.state().balance(&miner_addr) >= 4 * per_validator + UNITS_PER_COIN
+        lock(&n0).chain.state().balance(&miner_addr)
+            >= FRESH as u64 * per_validator + UNITS_PER_COIN
     })
     .await;
     assert!(
@@ -192,7 +203,7 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
         "frappe trop lente pour la répétition"
     );
 
-    // Le mineur finance les 4 futurs validateurs.
+    // Le mineur finance les 7 futurs validateurs.
     let payments = fresh
         .iter()
         .map(|k| Payment {
@@ -240,7 +251,7 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
             },
         );
     }
-    for i in 4..8 {
+    for i in 4..NODES {
         nodes.push(start(i));
     }
     wait_until("stake inscrit", Duration::from_secs(60), || {
@@ -271,37 +282,40 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
         })
     })
     .await;
-    // Une fois les nœuds lancés, la présence suit (au moins 90 % des blocs ;
-    // blocs de 200 ms ici, bien plus serrés que les 12 s réelles).
-    let counts = |n: &SharedRef| -> Vec<(u64, u64)> {
-        let s = lock(n);
-        fresh
-            .iter()
-            .map(|k| {
-                let op = Address::from_public_key(&k.public_key());
-                let v = s.chain.state().staking().validator(&op).unwrap();
-                (v.presence_signed, v.presence_expected)
-            })
-            .collect()
-    };
-    let before = counts(&n0);
-    let h0 = height(&nodes[0]);
-    wait_until("20 blocs", Duration::from_secs(60), || {
-        height(&nodes[0]) >= h0 + 20
+    // Une fois les nœuds lancés, la présence suit : les 7 deviennent prêts
+    // (au moins 97 % sur 3 époques closes).
+    wait_until("candidats prêts", Duration::from_secs(300), || {
+        let s = lock(&n0);
+        fresh.iter().all(|k| {
+            let op = Address::from_public_key(&k.public_key());
+            s.chain
+                .state()
+                .staking()
+                .validator(&op)
+                .is_some_and(|v| v.presence_ready())
+        })
     })
     .await;
-    for ((s0, e0), (s1, e1)) in before.iter().zip(counts(&n0)) {
-        let (signed, expected) = (s1 - s0, e1 - e0);
-        println!("présence récente : {signed}/{expected}");
-        assert!(signed * 10 >= expected * 9, "présence {signed}/{expected}");
-    }
+    println!("candidats prêts au bloc {}", height(&nodes[0]));
 
-    // Bascule : au-delà de la phase, l'ensemble est celui des validateurs à stake.
-    wait_until(
-        "bascule et 10 blocs de plus",
-        Duration::from_secs(300),
-        || nodes.iter().all(|n| height(n) >= PHASE + 10),
-    )
+    // Bascule : elle démarre quand les 7 sont prêts, puis avance d'une étape
+    // par époque ; la chaîne avance tout du long.
+    wait_until("début de la transition", Duration::from_secs(600), || {
+        lock(&n0).chain.state().staking().transition() != Transition::Waiting
+    })
+    .await;
+    println!("transition démarrée au bloc {}", height(&nodes[0]));
+    wait_until("fin de la transition", Duration::from_secs(900), || {
+        nodes
+            .iter()
+            .all(|n| lock(&n.shared).chain.state().staking().transition() == Transition::Done)
+    })
+    .await;
+    let done_at = height(&nodes[0]);
+    println!("transition terminée au bloc {done_at}");
+    wait_until("10 blocs de plus", Duration::from_secs(120), || {
+        nodes.iter().all(|n| height(n) >= done_at + 10)
+    })
     .await;
     let expected: BTreeSet<PublicKey> = fresh.iter().map(KeyPair::public_key).collect();
     for n in &nodes {
@@ -311,7 +325,7 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
         // Le dernier bloc a bien été signé par les nouveaux validateurs.
         let h = s.chain.height();
         let commit = s.chain.store().commit(h).unwrap().unwrap();
-        assert!(commit.signatures.len() >= 3);
+        assert!(commit.signatures.len() >= 5);
     }
     // Plus de frappe après la bascule.
     assert_eq!(lock(&n0).chain.state().mint().pot(), 0);
