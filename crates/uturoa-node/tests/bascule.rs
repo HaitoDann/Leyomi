@@ -28,7 +28,7 @@ use uturoa_node::network::NetMessage;
 use uturoa_node::node::{SharedRef, lock};
 use uturoa_node::service::{NodeConfig, RunningNode, launch, peer_id};
 use uturoa_state::PowHasher;
-use uturoa_state::staking::{MIN_VALIDATOR_STAKE, Transition};
+use uturoa_state::staking::{MIN_VALIDATOR_STAKE, TRANSITION_STEPS, Transition};
 
 const PHASE: u64 = 500;
 /// Époques raccourcies : 30 étapes de transition en quelques minutes.
@@ -305,6 +305,39 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
     })
     .await;
     println!("transition démarrée au bloc {}", height(&nodes[0]));
+    // Panne en pleine transition : 3 des 7 nouveaux validateurs s'arrêtent.
+    // La chaîne continue (l'amorçage pèse encore l'essentiel), mais l'étape
+    // n'avance plus ; à leur retour, la transition reprend.
+    let step_of = |n: &SharedRef| match lock(n).chain.state().staking().transition() {
+        Transition::Step(k) => k,
+        Transition::Done => TRANSITION_STEPS,
+        Transition::Waiting => 0,
+    };
+    wait_until("étape 3", Duration::from_secs(300), || step_of(&n0) >= 3).await;
+    let crashed: Vec<RunningNode> = nodes.drain(4..7).collect();
+    for n in &crashed {
+        let _ = n.shutdown.send(true);
+    }
+    let stalled_at = step_of(&n0);
+    let h0 = height(&nodes[0]);
+    println!("panne de 3 validateurs à l'étape {stalled_at}, bloc {h0}");
+    wait_until("4 époques sans eux", Duration::from_secs(300), || {
+        height(&nodes[0]) >= h0 + 4 * EPOCH
+    })
+    .await;
+    let after = step_of(&n0);
+    println!("étape {after} au bloc {}", height(&nodes[0]));
+    assert!(
+        after <= stalled_at + 1,
+        "la transition ne doit pas avancer sans eux ({stalled_at} → {after})"
+    );
+    drop(crashed);
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    for i in 4..7 {
+        nodes.push(start(i));
+    }
+    println!("redémarrage des 3 validateurs");
+
     wait_until("fin de la transition", Duration::from_secs(900), || {
         nodes
             .iter()

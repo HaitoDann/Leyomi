@@ -19,6 +19,9 @@ use serde_json::{Value, json};
 use uturoa_core::{Address, MintShare, SignedTransaction, decode};
 use uturoa_keystore::encoding::{hash_to_hex, key_to_hex};
 use uturoa_state::ValidatorStatus;
+use uturoa_state::staking::{
+    MIN_READY_CANDIDATES, MIN_VALIDATOR_STAKE, TRANSITION_STEPS, Transition,
+};
 
 const EXPLORER: &str = include_str!("explorer.html");
 
@@ -60,9 +63,44 @@ async fn status(State(shared): State<SharedRef>) -> Json<Value> {
             "pot": st.mint().pot().to_string(),
             "period_shares": st.mint().period_total(),
         },
+        "bascule": bascule_json(st),
+        "pending_upgrade": st.pending_upgrade().map(|(v, at)| json!({
+            "version": v,
+            "active_from_ms": at,
+        })),
         "blocks_since_start": s.blocks,
         "blocks_first_round": s.blocks_first_round,
     }))
+}
+
+/// Avancement de la bascule vers la preuve d'enjeu (ADR 0009).
+fn bascule_json(st: &uturoa_state::State) -> Value {
+    let (state, step) = match st.staking().transition() {
+        Transition::Waiting => ("en attente", 0),
+        Transition::Step(k) => ("transition", k),
+        Transition::Done => ("terminée", TRANSITION_STEPS),
+    };
+    let ready = st
+        .staking()
+        .records()
+        .filter(|(_, v)| {
+            !v.bootstrap
+                && v.status == ValidatorStatus::Candidate
+                && v.self_stake >= MIN_VALIDATOR_STAKE
+                && v.presence_ready()
+        })
+        .count();
+    let phase_end = st.phase_end();
+    json!({
+        "state": state,
+        "step": step,
+        "steps": TRANSITION_STEPS,
+        "mint_phase_over": phase_end != u64::MAX && st.height >= phase_end,
+        "phase_end": (phase_end != u64::MAX).then_some(phase_end),
+        "ready_candidates": ready,
+        "required_candidates": MIN_READY_CANDIDATES,
+        "epoch_blocks": st.epoch_blocks(),
+    })
 }
 
 async fn account(State(shared): State<SharedRef>, Path(address): Path<String>) -> Response {
@@ -160,7 +198,32 @@ async fn validators(State(shared): State<SharedRef>) -> Json<Value> {
             }))
         })
         .collect();
-    Json(json!({ "active": list }))
+    // Candidats hors amorçage, actifs ou non : stake et présence (ADR 0009).
+    let candidates: Vec<Value> = st
+        .staking()
+        .records()
+        .filter(|(_, v)| !v.bootstrap && v.status == ValidatorStatus::Candidate)
+        .map(|(op, v)| {
+            let (signed, expected) = v
+                .presence_history
+                .iter()
+                .fold((0u64, 0u64), |(s, e), (a, b)| {
+                    (s.saturating_add(*a), e.saturating_add(*b))
+                });
+            json!({
+                "operator": op.to_string(),
+                "name": v.info.name,
+                "self_stake": v.self_stake.to_string(),
+                "delegated": v.delegated.to_string(),
+                "presence_signed": signed,
+                "presence_expected": expected,
+                "presence_epochs": v.presence_history.len(),
+                "presence_current": [v.presence_signed, v.presence_expected],
+                "ready": v.presence_ready() && v.self_stake >= MIN_VALIDATOR_STAKE,
+            })
+        })
+        .collect();
+    Json(json!({ "active": list, "candidates": candidates }))
 }
 
 /// Ce dont un mineur a besoin pour calculer une part valide pour le prochain bloc.

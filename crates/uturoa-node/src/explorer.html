@@ -48,8 +48,17 @@ pre{white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
   <section class="card">
     <h2>Validateurs actifs</h2>
     <div class="scroll"><table>
-      <thead><tr><th>Nom</th><th>Statut</th><th>Présence (époque)</th><th>Stake propre</th><th>Délégué</th><th>Commission</th></tr></thead>
+      <thead><tr><th>Nom</th><th>Statut</th><th>Poids de vote</th><th>Présence (époque)</th><th>Stake propre</th><th>Délégué</th><th>Commission</th></tr></thead>
       <tbody id="validators"></tbody>
+    </table></div>
+  </section>
+
+  <section class="card">
+    <h2>Bascule vers la preuve d’enjeu</h2>
+    <p id="bascule"></p>
+    <div class="scroll"><table>
+      <thead><tr><th>Candidat</th><th>Stake propre</th><th>Délégué</th><th>Présence (3 époques)</th><th>Époque en cours</th><th>Prêt</th></tr></thead>
+      <tbody id="candidates"></tbody>
     </table></div>
   </section>
 
@@ -90,8 +99,21 @@ async function refresh() {
     document.getElementById('validators').innerHTML = v.active.map(x => {
       const pct = x.epoch_expected ? (100 * x.epoch_signed / x.epoch_expected).toFixed(1) + ' %' : '–';
       const cls = x.status === 'actif' ? 'ok' : 'warn';
-      return `<tr><td>${esc(x.name)}${x.bootstrap ? ' <span class="sub">(amorçage)</span>' : ''}</td><td class="${cls}">${esc(x.status)}</td><td>${pct}</td><td>${coins(x.self_stake)}</td><td>${coins(x.delegated)}</td><td>${(x.commission_bps / 100).toFixed(1)} % (max ${(x.max_commission_bps / 100).toFixed(1)} %)</td></tr>`;
+      const power = (x.voting_power_bps / 100).toFixed(1) + ' %';
+      return `<tr><td>${esc(x.name)}${x.bootstrap ? ' <span class="sub">(amorçage)</span>' : ''}</td><td class="${cls}">${esc(x.status)}</td><td>${power}</td><td>${pct}</td><td>${coins(x.self_stake)}</td><td>${coins(x.delegated)}</td><td>${(x.commission_bps / 100).toFixed(1)} % (max ${(x.max_commission_bps / 100).toFixed(1)} %)</td></tr>`;
     }).join('');
+    const b = s.bascule;
+    const etat = b.state === 'transition'
+      ? `transition en cours : étape ${b.step} sur ${b.steps}`
+      : b.state === 'terminée' ? 'terminée : seuls les validateurs à stake votent'
+      : b.mint_phase_over ? `reportée : ${b.ready_candidates} candidat(s) prêt(s) sur ${b.required_candidates} requis`
+      : `phase de frappe en cours (${b.ready_candidates} candidat(s) prêt(s) sur ${b.required_candidates} requis)`;
+    document.getElementById('bascule').textContent = 'Bascule ' + etat + '.';
+    document.getElementById('candidates').innerHTML = v.candidates.map(c => {
+      const pct = c.presence_expected ? (100 * c.presence_signed / c.presence_expected).toFixed(1) + ' %' : '–';
+      const cur = c.presence_current[1] ? (100 * c.presence_current[0] / c.presence_current[1]).toFixed(1) + ' %' : '–';
+      return `<tr><td>${esc(c.name)}</td><td>${coins(c.self_stake)}</td><td>${coins(c.delegated)}</td><td>${pct} <span class="sub">(${c.presence_epochs}/3)</span></td><td>${cur}</td><td class="${c.ready ? 'ok' : 'warn'}">${c.ready ? 'oui' : 'non'}</td></tr>`;
+    }).join('') || '<tr><td colspan="6">Aucun candidat inscrit.</td></tr>';
   } catch (e) {
     document.getElementById('chain').textContent = 'Nœud injoignable : ' + e;
   }

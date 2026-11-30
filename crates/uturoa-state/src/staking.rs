@@ -267,6 +267,11 @@ impl Staking {
         self.keys.get(key).copied()
     }
 
+    /// Toutes les fiches de validateurs, par adresse d'opérateur.
+    pub fn records(&self) -> impl Iterator<Item = (&Address, &ValidatorRecord)> {
+        self.validators.iter()
+    }
+
     /// Avancement de la bascule vers la preuve d'enjeu.
     pub fn transition(&self) -> Transition {
         self.transition

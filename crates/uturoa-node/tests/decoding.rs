@@ -50,6 +50,7 @@ fn check_all(bytes: &[u8]) {
     canonical::<Block>(bytes);
     canonical::<CommitCertificate>(bytes);
     canonical::<MintShare>(bytes);
+    canonical::<uturoa_core::PresenceVote>(bytes);
     if let Ok(s) = uturoa_core::decode_canonical::<State>(bytes) {
         assert_eq!(borsh::to_vec(&s).unwrap(), bytes);
     }
@@ -122,7 +123,7 @@ fn seeds() -> Vec<Vec<u8>> {
         }),
         txs: vec![tx.clone()],
         mint_shares: vec![share.clone()],
-        presence: vec![],
+        presence: vec![uturoa_core::Presence::sign(&kp, "utu-test", 7, &[9; 32])],
     };
     let mut state = State::genesis_with_validators(
         "utu-test",
@@ -142,6 +143,11 @@ fn seeds() -> Vec<Vec<u8>> {
     vec![
         encode(&NetMessage::Txs(vec![tx])),
         encode(&NetMessage::Shares(vec![share])),
+        encode(&NetMessage::Presence(uturoa_core::PresenceVote {
+            height: 7,
+            block_hash: [9; 32],
+            presence: uturoa_core::Presence::sign(&kp, "utu-test", 7, &[9; 32]),
+        })),
         encode(&block),
         encode(&SyncResponse::Blocks(vec![])),
         encode(&state),
