@@ -56,9 +56,10 @@ frappe), `utu/commit` (certificat du bloc précédent).
   toutes les signatures reçues. Il sert à mesurer la présence des validateurs.
   Son empreinte `H("utu/commit" ‖ certificat)` est dans l'en-tête
   (`last_commit_hash`, zéros au premier bloc).
-- Contenu d'un bloc : l'en-tête, `last_commit`, les transactions, puis les
-  parts de frappe. `tx_root` est la racine de Merkle des identifiants des
-  transactions puis des parts, dans l'ordre du bloc.
+- Contenu d'un bloc : l'en-tête, `last_commit`, les transactions, les parts
+  de frappe, puis les signatures de présence. `tx_root` est la racine de
+  Merkle des identifiants des transactions, puis des parts, puis des
+  présences (`H("utu/presence" ‖ présence)`), dans l'ordre du bloc.
 
 ### 4.1 Vote pondéré par le stake (ADR 0005)
 
@@ -101,7 +102,19 @@ Tout changement d'ensemble décidé au bloc `h` prend effet au bloc `h + 2`.
 
 ### 4.3 Bascule
 
-- Le bloc 1 314 001 (après la fin de la frappe) est le premier validé par
+**Présence des candidats** (ADR 0009) : chaque candidat inscrit hors
+amorçage signe chaque bloc validé `h` comme observateur :
+`"utu/presence" ‖ borsh((chaîne, h, empreinte))`. Le proposeur du bloc
+`h + 1` inclut ces signatures (au plus 256, triées par clé, sans doublon,
+toutes de candidats et valides, sinon le bloc est refusé). Elles ne comptent
+pas dans le quorum. L'état compte, par candidat et par époque, les blocs
+signés et attendus ; un candidat est **prêt** s'il a signé au moins 97 % des
+blocs des 3 dernières époques closes.
+
+Les règles ci-dessous sont celles en vigueur avant la bascule conditionnée
+et progressive de l'ADR 0009 (en cours) :
+
+- Le premier bloc après la fin de la frappe est le premier validé par
   l'ensemble à stake. La bascule ne change que la règle de sélection des
   validateurs.
 - S'il y a moins de 4 candidats éligibles, les validateurs d'amorçage restent

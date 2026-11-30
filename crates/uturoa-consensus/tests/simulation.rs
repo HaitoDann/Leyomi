@@ -242,6 +242,7 @@ impl Sim {
             last_commit: None,
             txs: vec![],
             mint_shares: vec![],
+            presence: vec![],
         }
     }
 
@@ -545,6 +546,7 @@ fn block(height: u64, proposer: u16) -> Block {
         last_commit: None,
         txs: vec![],
         mint_shares: vec![],
+        presence: vec![],
     }
 }
 

@@ -122,6 +122,7 @@ fn seeds() -> Vec<Vec<u8>> {
         }),
         txs: vec![tx.clone()],
         mint_shares: vec![share.clone()],
+        presence: vec![],
     };
     let mut state = State::genesis_with_validators(
         "utu-test",

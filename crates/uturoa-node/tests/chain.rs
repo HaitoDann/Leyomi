@@ -89,7 +89,7 @@ fn advance(chain: &mut Chain, kps: &[KeyPair], blocks: u64, miner: Address) {
             vec![]
         };
         let block = chain
-            .build_block(0, vec![], shares, 1_000 + h * 12_000)
+            .build_block(0, vec![], shares, vec![], 1_000 + h * 12_000)
             .unwrap();
         let commit = certify(chain, &block, kps);
         chain.commit_block(block, commit).unwrap();
@@ -138,7 +138,9 @@ fn tampered_blocks_are_rejected() {
     let (genesis, kps) = setup(4);
     let mut chain = Chain::open(dir.path(), &genesis, Box::new(FakePow)).unwrap();
     advance(&mut chain, &kps, 3, Address::from_bytes([7; 20]));
-    let good = chain.build_block(0, vec![], vec![], 100_000).unwrap();
+    let good = chain
+        .build_block(0, vec![], vec![], vec![], 100_000)
+        .unwrap();
 
     let mut bad_root = good.clone();
     bad_root.header.state_root = [9; 32];

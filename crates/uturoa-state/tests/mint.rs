@@ -35,6 +35,7 @@ fn apply(s: &mut State, height: u64, shares: &[MintShare]) -> Result<(), BlockEr
             last_commit: None,
             block_bytes: 0,
             timestamp_ms: height * TARGET_BLOCK_MS,
+            presence: &[],
         },
         &FakePow,
     )

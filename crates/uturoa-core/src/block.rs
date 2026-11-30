@@ -1,6 +1,6 @@
 //! Blocs (SPEC §4).
 
-use crate::{CommitCertificate, MintShare, SignedTransaction, encode};
+use crate::{CommitCertificate, MintShare, Presence, SignedTransaction, encode};
 use borsh::{BorshDeserialize, BorshSerialize};
 use uturoa_crypto::{Domain, Hash, hash_tagged, merkle_root};
 
@@ -12,7 +12,8 @@ pub struct BlockHeader {
     /// Millisecondes Unix.
     pub timestamp: u64,
     pub prev_hash: Hash,
-    /// Merkle des `tx_id` puis des identifiants de parts, dans l'ordre du bloc.
+    /// Merkle des `tx_id`, puis des identifiants de parts, puis des
+    /// signatures de présence, dans l'ordre du bloc.
     pub tx_root: Hash,
     /// Empreinte de `last_commit` (zéros au premier bloc).
     pub last_commit_hash: Hash,
@@ -33,6 +34,9 @@ pub struct Block {
     pub txs: Vec<SignedTransaction>,
     /// Parts de frappe, acceptées seulement pendant la phase 1.
     pub mint_shares: Vec<MintShare>,
+    /// Signatures de présence des candidats sur le bloc précédent, triées
+    /// par clé, sans doublon (ADR 0009).
+    pub presence: Vec<Presence>,
 }
 
 impl BlockHeader {
@@ -54,6 +58,7 @@ impl Block {
             .iter()
             .map(SignedTransaction::id)
             .chain(self.mint_shares.iter().map(MintShare::id))
+            .chain(self.presence.iter().map(Presence::id))
             .collect();
         merkle_root(&ids)
     }
@@ -116,6 +121,7 @@ mod tests {
             }),
             txs: vec![tx],
             mint_shares: vec![share],
+            presence: vec![],
         };
         b.header.tx_root = b.compute_tx_root();
         b.header.last_commit_hash = b.compute_last_commit_hash();

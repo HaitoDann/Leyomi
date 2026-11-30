@@ -10,7 +10,11 @@
 //! refaites (ancrage, unicité).
 
 use std::collections::{BTreeMap, BTreeSet};
-use uturoa_core::{Address, Hash, MintShare, SignedTransaction};
+use uturoa_core::{
+    Address, Hash, MAX_BLOCK_PRESENCE, MintShare, Presence, PresenceVote, PublicKey,
+    SignedTransaction,
+};
+use uturoa_state::staking::ValidatorStatus;
 use uturoa_state::{PowHasher, State, meets_target};
 
 /// Transactions en attente, au plus.
@@ -26,6 +30,9 @@ pub struct Mempool {
     count: usize,
     shares: BTreeMap<Hash, MintShare>,
     rejected_shares: BTreeSet<Hash>,
+    /// Signatures de présence par bloc visé `(hauteur, empreinte)`, triées
+    /// par clé : celles du dernier bloc validé et du suivant.
+    presence: BTreeMap<(u64, Hash), BTreeMap<PublicKey, Presence>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -170,6 +177,54 @@ impl Mempool {
             .collect()
     }
 
+    /// Ajoute une signature de présence, si elle vise le dernier bloc validé
+    /// (vérifiée) ou le suivant (gardée pour plus tard), et si sa clé est
+    /// celle d'un candidat inscrit hors amorçage.
+    pub fn add_presence(&mut self, state: &State, tip: &Hash, vote: PresenceVote) -> bool {
+        let tip_height = state.height;
+        if vote.height < tip_height.max(1) || vote.height > tip_height.saturating_add(1) {
+            return false;
+        }
+        if vote.height == tip_height && vote.block_hash != *tip {
+            return false;
+        }
+        let candidate = state
+            .staking()
+            .operator_of(&vote.presence.key)
+            .and_then(|o| state.staking().validator(&o))
+            .is_some_and(|v| v.status == ValidatorStatus::Candidate && !v.bootstrap);
+        if !candidate
+            || !vote
+                .presence
+                .verify(&state.chain_id, vote.height, &vote.block_hash)
+        {
+            return false;
+        }
+        if self.presence.len() > 4 {
+            return false;
+        }
+        let entry = self
+            .presence
+            .entry((vote.height, vote.block_hash))
+            .or_default();
+        if entry.len() >= MAX_BLOCK_PRESENCE || entry.contains_key(&vote.presence.key) {
+            return false;
+        }
+        entry.insert(vote.presence.key.clone(), vote.presence);
+        true
+    }
+
+    /// Signatures de présence à inclure dans le prochain bloc, triées par clé.
+    pub fn select_presence(&self, state: &State, tip: &Hash) -> Vec<Presence> {
+        if state.height == 0 {
+            return Vec::new();
+        }
+        self.presence
+            .get(&(state.height, *tip))
+            .map(|m| m.values().take(MAX_BLOCK_PRESENCE).cloned().collect())
+            .unwrap_or_default()
+    }
+
     /// Après un bloc validé : retire ce qui est inclus ou périmé.
     pub fn prune(&mut self, state: &State, parent_hash: &Hash) {
         let mut count = 0usize;
@@ -190,5 +245,9 @@ impl Mempool {
         if self.rejected_shares.len() > MAX_SHARES {
             self.rejected_shares.clear();
         }
+        // Seule la présence du bloc qui vient d'être validé reste utile.
+        let tip_height = state.height;
+        self.presence
+            .retain(|(h, hash), _| *h > tip_height || (*h == tip_height && hash == parent_hash));
     }
 }

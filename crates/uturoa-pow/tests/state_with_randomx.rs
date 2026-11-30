@@ -27,6 +27,7 @@ fn real_randomx_share_is_accepted_and_paid() {
                 last_commit: None,
                 block_bytes: 0,
                 timestamp_ms: h * uturoa_core::TARGET_BLOCK_MS,
+                presence: &[],
             },
             &pow,
         )

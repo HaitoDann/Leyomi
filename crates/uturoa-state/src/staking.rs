@@ -11,8 +11,8 @@ use borsh::{BorshDeserialize, BorshSerialize};
 use std::collections::{BTreeMap, BTreeSet};
 use uturoa_consensus::Evidence;
 use uturoa_core::{
-    Address, Amount, CommitCertificate, Hash, PublicKey, UNITS_PER_COIN, ValidatorInfo,
-    ValidatorSet, decode,
+    Address, Amount, CommitCertificate, Hash, MAX_BLOCK_PRESENCE, Presence, PublicKey,
+    UNITS_PER_COIN, ValidatorInfo, ValidatorSet, decode,
 };
 
 /// Stake propre minimal d'un validateur : 10 000 pièces.
@@ -37,6 +37,8 @@ pub const JAIL_MIN_BLOCKS: u64 = EPOCH_BLOCKS;
 pub const UNBONDING_BLOCKS: u64 = 21 * EPOCH_BLOCKS;
 /// En dessous, on ne retire plus de validateur actif pour absence.
 pub const MIN_ACTIVE_VALIDATORS: usize = 4;
+/// Époques de présence prises en compte pour la bascule (ADR 0009).
+pub const PRESENCE_EPOCHS: usize = 3;
 /// Part de la caution confisquée versée à celui qui prouve la faute.
 pub const REPORTER_REWARD_PERCENT: u128 = 10;
 
@@ -84,11 +86,38 @@ pub struct ValidatorRecord {
     pub jailed_this_epoch: bool,
     /// Dernière version de protocole signalée.
     pub signaled_version: u32,
+    /// Présence comme observateur (signatures de présence) sur l'époque en
+    /// cours : blocs signés et blocs attendus (ADR 0009).
+    pub presence_signed: u64,
+    pub presence_expected: u64,
+    /// `(signés, attendus)` des dernières époques closes, la plus récente en
+    /// dernier ; au plus [`PRESENCE_EPOCHS`].
+    pub presence_history: Vec<(u64, u64)>,
 }
 
 impl ValidatorRecord {
     pub fn total_stake(&self) -> Amount {
         self.self_stake.saturating_add(self.delegated)
+    }
+
+    /// Prêt pour la bascule : présent comme observateur sur au moins 97 %
+    /// des blocs des [`PRESENCE_EPOCHS`] dernières époques closes.
+    pub fn presence_ready(&self) -> bool {
+        if self.presence_history.len() < PRESENCE_EPOCHS {
+            return false;
+        }
+        let (signed, expected) =
+            self.presence_history
+                .iter()
+                .fold((0u128, 0u128), |(s, e), (a, b)| {
+                    (
+                        s.saturating_add(u128::from(*a)),
+                        e.saturating_add(u128::from(*b)),
+                    )
+                });
+        expected > 0
+            && signed.saturating_mul(10_000)
+                >= expected.saturating_mul(u128::from(MIN_AVAILABILITY_BPS))
     }
 }
 
@@ -364,6 +393,9 @@ impl State {
                     epoch_expected: 0,
                     jailed_this_epoch: false,
                     signaled_version: 0,
+                    presence_signed: 0,
+                    presence_expected: 0,
+                    presence_history: Vec::new(),
                 },
             );
         }
@@ -410,6 +442,63 @@ impl State {
                 } else {
                     v.missed_streak = v.missed_streak.saturating_add(1);
                 }
+            }
+        }
+        Ok(())
+    }
+
+    /// Vérifie les signatures de présence du bloc `height` (elles portent sur
+    /// le bloc `height − 1`) et compte la présence de chaque candidat non
+    /// d'amorçage. Signatures triées par clé, sans doublon, toutes de
+    /// candidats inscrits et valides : sinon le bloc est refusé.
+    pub(crate) fn record_presence(
+        &mut self,
+        height: u64,
+        parent_hash: &Hash,
+        presence: &[Presence],
+    ) -> Result<(), &'static str> {
+        if presence.len() > MAX_BLOCK_PRESENCE {
+            return Err("trop de signatures de présence");
+        }
+        let prev = height.saturating_sub(1);
+        if prev == 0 && !presence.is_empty() {
+            return Err("présence sur la genèse");
+        }
+        let mut signers: BTreeSet<Address> = BTreeSet::new();
+        let mut last: Option<&PublicKey> = None;
+        for p in presence {
+            if last.is_some_and(|l| *l >= p.key) {
+                return Err("présences non triées ou en double");
+            }
+            last = Some(&p.key);
+            let operator = *self
+                .staking
+                .keys
+                .get(&p.key)
+                .ok_or("présence d'une clé inconnue")?;
+            let candidate = self
+                .staking
+                .validators
+                .get(&operator)
+                .is_some_and(|v| v.status == ValidatorStatus::Candidate && !v.bootstrap);
+            if !candidate {
+                return Err("présence d'un non-candidat");
+            }
+            if !p.verify(&self.chain_id, prev, parent_hash) {
+                return Err("signature de présence invalide");
+            }
+            signers.insert(operator);
+        }
+        if prev == 0 {
+            return Ok(());
+        }
+        for (operator, v) in self.staking.validators.iter_mut() {
+            if v.status != ValidatorStatus::Candidate || v.bootstrap {
+                continue;
+            }
+            v.presence_expected = v.presence_expected.saturating_add(1);
+            if signers.contains(operator) {
+                v.presence_signed = v.presence_signed.saturating_add(1);
             }
         }
         Ok(())
@@ -555,6 +644,15 @@ impl State {
             v.epoch_signed = 0;
             v.epoch_expected = 0;
             v.jailed_this_epoch = false;
+            if !v.bootstrap {
+                v.presence_history
+                    .push((v.presence_signed, v.presence_expected));
+                if v.presence_history.len() > PRESENCE_EPOCHS {
+                    v.presence_history.remove(0);
+                }
+                v.presence_signed = 0;
+                v.presence_expected = 0;
+            }
         }
         Ok(())
     }
@@ -608,6 +706,9 @@ impl State {
                         epoch_expected: 0,
                         jailed_this_epoch: false,
                         signaled_version: 0,
+                        presence_signed: 0,
+                        presence_expected: 0,
+                        presence_history: Vec::new(),
                     },
                 );
                 Ok(StakeDebit::None)

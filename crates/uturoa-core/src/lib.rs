@@ -7,6 +7,7 @@ pub mod block;
 pub mod consensus;
 pub mod mint;
 pub mod params;
+pub mod presence;
 pub mod transaction;
 
 pub use account::{Account, MAX_MULTISIG_SIGNERS, Multisig};
@@ -19,6 +20,7 @@ pub use block::{Block, BlockHeader};
 pub use consensus::{CommitCertificate, ValidatorSet, Vote, VoteKind, quorum};
 pub use mint::MintShare;
 pub use params::Params;
+pub use presence::{MAX_BLOCK_PRESENCE, Presence, PresenceVote};
 pub use transaction::{
     Approval, Authorization, MAX_BATCH_PAYMENTS, MAX_MEMO_BYTES, Payment, SignedTransaction,
     Transaction, TxBody, ValidatorInfo,

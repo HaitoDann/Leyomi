@@ -257,6 +257,45 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
     .await;
     assert!(height(&nodes[0]) < PHASE - 2, "inscription trop tardive");
 
+    // Les nouveaux nœuds signent leur présence comme observateurs, et les
+    // proposeurs l'incluent dans les blocs (ADR 0009).
+    wait_until("présence comptée", Duration::from_secs(60), || {
+        let s = lock(&n0);
+        fresh.iter().all(|k| {
+            let op = Address::from_public_key(&k.public_key());
+            s.chain
+                .state()
+                .staking()
+                .validator(&op)
+                .is_some_and(|v| v.presence_signed >= 5)
+        })
+    })
+    .await;
+    // Une fois les nœuds lancés, la présence suit (au moins 90 % des blocs ;
+    // blocs de 200 ms ici, bien plus serrés que les 12 s réelles).
+    let counts = |n: &SharedRef| -> Vec<(u64, u64)> {
+        let s = lock(n);
+        fresh
+            .iter()
+            .map(|k| {
+                let op = Address::from_public_key(&k.public_key());
+                let v = s.chain.state().staking().validator(&op).unwrap();
+                (v.presence_signed, v.presence_expected)
+            })
+            .collect()
+    };
+    let before = counts(&n0);
+    let h0 = height(&nodes[0]);
+    wait_until("20 blocs", Duration::from_secs(60), || {
+        height(&nodes[0]) >= h0 + 20
+    })
+    .await;
+    for ((s0, e0), (s1, e1)) in before.iter().zip(counts(&n0)) {
+        let (signed, expected) = (s1 - s0, e1 - e0);
+        println!("présence récente : {signed}/{expected}");
+        assert!(signed * 10 >= expected * 9, "présence {signed}/{expected}");
+    }
+
     // Bascule : au-delà de la phase, l'ensemble est celui des validateurs à stake.
     wait_until(
         "bascule et 10 blocs de plus",

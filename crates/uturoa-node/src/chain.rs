@@ -7,7 +7,7 @@ use anyhow::{Context, Result, anyhow, bail};
 use std::path::Path;
 use uturoa_consensus::check_header_link;
 use uturoa_core::{
-    Address, Block, BlockHeader, CommitCertificate, Hash, MintShare, SignedTransaction,
+    Address, Block, BlockHeader, CommitCertificate, Hash, MintShare, Presence, SignedTransaction,
     ValidatorSet, encode,
 };
 use uturoa_crypto::{Domain, hash_tagged};
@@ -141,6 +141,7 @@ impl Chain {
         round: u32,
         txs: Vec<SignedTransaction>,
         shares: Vec<MintShare>,
+        presence: Vec<Presence>,
         timestamp_ms: u64,
     ) -> Result<Block> {
         let height = self.state.height.saturating_add(1);
@@ -168,6 +169,7 @@ impl Chain {
             last_commit: self.last_commit()?,
             txs,
             mint_shares: shares,
+            presence,
         };
         block.header.tx_root = block.compute_tx_root();
         block.header.last_commit_hash = block.compute_last_commit_hash();
@@ -197,6 +199,7 @@ impl Chain {
                 last_commit: block.last_commit.as_ref(),
                 block_bytes: bytes,
                 timestamp_ms: block.header.timestamp,
+                presence: &block.presence,
             },
             self.pow.as_ref(),
         )

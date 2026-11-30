@@ -37,6 +37,7 @@ fn block<'a>(
         last_commit: None,
         block_bytes: bytes,
         timestamp_ms: height * TARGET_BLOCK_MS,
+        presence: &[],
     }
 }
 

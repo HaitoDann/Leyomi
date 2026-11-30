@@ -47,6 +47,8 @@ pub enum BlockError {
     InvalidShare { index: usize, error: ShareError },
     #[error("certificat du bloc précédent : {0}")]
     BadCommit(&'static str),
+    #[error("présence : {0}")]
+    BadPresence(&'static str),
     #[error("erreur interne : {0}")]
     Internal(&'static str),
     #[error("invariant de l'offre violé")]
@@ -69,6 +71,8 @@ pub struct BlockInput<'a> {
     /// jamais en avance de plus de la dérive tolérée sur l'horloge des
     /// validateurs. L'émission est comptée sur ce temps (ADR 0003).
     pub timestamp_ms: u64,
+    /// Signatures de présence des candidats sur le bloc `height − 1`.
+    pub presence: &'a [uturoa_core::Presence],
 }
 
 impl From<CoreError> for TxError {
@@ -294,6 +298,8 @@ impl State {
         next.mint.record_parent(height, block.parent_hash);
         next.record_commit(height, &block.parent_hash, block.last_commit)
             .map_err(BlockError::BadCommit)?;
+        next.record_presence(height, &block.parent_hash, block.presence)
+            .map_err(BlockError::BadPresence)?;
         for (index, stx) in block.txs.iter().enumerate() {
             next.apply_tx_unchecked(stx, block.proposer)
                 .map_err(|error| BlockError::InvalidTx { index, error })?;

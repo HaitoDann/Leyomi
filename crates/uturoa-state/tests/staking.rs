@@ -11,8 +11,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use uturoa_consensus::{Evidence, SignedVote};
 use uturoa_core::{
-    Address, CommitCertificate, Hash, Params, PublicKey, SignedTransaction, Transaction, TxBody,
-    UNITS_PER_COIN, ValidatorInfo, Vote, VoteKind, encode,
+    Address, CommitCertificate, Hash, Params, Presence, PublicKey, SignedTransaction, Transaction,
+    TxBody, UNITS_PER_COIN, ValidatorInfo, Vote, VoteKind, encode,
 };
 use uturoa_crypto::{Domain, KeyPair, hash_tagged_parts};
 use uturoa_state::staking::{
@@ -47,6 +47,10 @@ struct Net {
     parent: Hash,
     /// Fait signer un autre bloc que le parent (certificat incohérent).
     commit_hash_override: Option<Hash>,
+    /// Candidats qui signent la présence à chaque bloc.
+    observers: BTreeSet<PublicKey>,
+    /// Présences imposées pour le prochain bloc (cas invalides).
+    presence_override: Option<Vec<Presence>>,
 }
 
 impl Net {
@@ -73,6 +77,8 @@ impl Net {
             absent: BTreeSet::new(),
             parent: [0; 32],
             commit_hash_override: None,
+            observers: BTreeSet::new(),
+            presence_override: None,
         };
         for k in &kps {
             net.keys.insert(k.public_key(), k.clone());
@@ -128,6 +134,15 @@ impl Net {
                 signatures,
             }
         });
+        let presence: Vec<Presence> = match self.presence_override.take() {
+            Some(p) => p,
+            None if h >= 2 => self
+                .observers
+                .iter()
+                .map(|k| Presence::sign(&self.keys[k], CHAIN, h - 1, &self.parent))
+                .collect(),
+            None => Vec::new(),
+        };
         let proposer = Address::from_bytes([0xEE; 20]);
         self.s.apply_block(
             &BlockInput {
@@ -139,6 +154,7 @@ impl Net {
                 last_commit: commit.as_ref(),
                 block_bytes: 0,
                 timestamp_ms: h * uturoa_core::TARGET_BLOCK_MS,
+                presence: &presence,
             },
             &NoPow,
         )?;
@@ -692,4 +708,80 @@ fn delegators_of_a_double_signer_lose_one_percent() {
         net.s.balance(&Net::addr(&reporter)),
         UNITS_PER_COIN - fee + slashed / 10
     );
+}
+
+#[test]
+fn presence_makes_candidates_ready_after_three_epochs() {
+    let (mut net, _) = Net::new(4, u64::MAX);
+    let always = net.join("toujours", 20_000, 10_000);
+    let mostly = net.join("presque", 20_000, 10_000);
+    let often = net.join("souvent", 20_000, 10_000);
+    let never = net.join("jamais", 20_000, 10_000);
+    for k in [&always, &mostly, &often] {
+        net.observers.insert(k.public_key());
+    }
+    let start = net.s.height;
+    let end = 4 * EPOCH_BLOCKS;
+    while net.s.height < end {
+        let h = net.s.height + 1;
+        // « presque » manque 2 % des blocs, « souvent » 4 %.
+        let rel = h - start;
+        let toggle = |k: &KeyPair, on: bool, net: &mut Net| {
+            if on {
+                net.observers.insert(k.public_key());
+            } else {
+                net.observers.remove(&k.public_key());
+            }
+        };
+        toggle(&mostly, rel % 50 != 0, &mut net);
+        toggle(&often, rel % 25 != 0, &mut net);
+        net.step(&[]).unwrap();
+    }
+    let ready = |k: &KeyPair, net: &Net| {
+        net.s
+            .staking()
+            .validator(&Net::addr(k))
+            .unwrap()
+            .presence_ready()
+    };
+    assert!(ready(&always, &net));
+    assert!(ready(&mostly, &net));
+    assert!(!ready(&often, &net));
+    assert!(!ready(&never, &net));
+    let v = net.s.staking().validator(&Net::addr(&always)).unwrap();
+    assert_eq!(v.presence_history.len(), 3);
+}
+
+#[test]
+fn invalid_presence_is_refused() {
+    let (mut net, boot) = Net::new(4, u64::MAX);
+    let a = net.join("a", 20_000, 10_000);
+    let b = net.join("b", 20_000, 10_000);
+    net.run_to(5);
+    let h = net.s.height;
+    let parent = net.parent;
+    let sign = |k: &KeyPair, height: u64| Presence::sign(k, CHAIN, height, &parent);
+    let mut sorted = vec![sign(&a, h), sign(&b, h)];
+    sorted.sort_by(|x, y| x.key.cmp(&y.key));
+    let reversed: Vec<Presence> = sorted.iter().rev().cloned().collect();
+    let cases: Vec<Vec<Presence>> = vec![
+        // Non triées.
+        reversed,
+        // En double.
+        vec![sign(&a, h), sign(&a, h)],
+        // Validateur d'amorçage : pas un candidat observateur.
+        vec![sign(&boot[0], h)],
+        // Clé inconnue.
+        vec![sign(&KeyPair::generate(), h)],
+        // Signature d'une autre hauteur.
+        vec![sign(&a, h - 1)],
+    ];
+    for case in cases {
+        let before = net.s.clone();
+        net.presence_override = Some(case);
+        assert!(matches!(net.step(&[]), Err(BlockError::BadPresence(_))));
+        assert_eq!(net.s, before);
+    }
+    net.presence_override = Some(sorted);
+    net.step(&[]).unwrap();
 }
