@@ -709,3 +709,81 @@ fn a_restarted_validator_keeps_its_lock() {
     });
     assert_eq!(proposed, Some((locked_hash, Some(0))));
 }
+
+/// Blocage vu en CI : des validateurs se verrouillent sur un bloc au round 0,
+/// puis l'un d'eux redémarre sans les prévotes qui justifient ce verrou. La
+/// re-proposition du bloc (`pol_round = 0`) n'est acceptée que par qui a vu
+/// ces prévotes (règle L28) : sans leur rediffusion, la hauteur reste
+/// bloquée. `proof_of_lock` les fournit, et le nœud redémarré peut voter.
+#[test]
+fn proof_of_lock_lets_a_restarted_validator_accept_the_reproposal() {
+    let keys: Vec<KeyPair> = (0..4).map(|_| KeyPair::generate()).collect();
+    let validators = ValidatorSet::equal(keys.iter().map(KeyPair::public_key).collect());
+    let p0 = proposer_of(&keys, 0);
+    let b = block(1, p0);
+    let hash = b.hash();
+    let prevote = |round: u32, i: u16| {
+        SignedVote::new(
+            Vote {
+                chain_id: CHAIN.into(),
+                kind: uturoa_core::VoteKind::Prevote,
+                height: 1,
+                round,
+                block_hash: Some(hash),
+            },
+            i,
+            &keys[usize::from(i)],
+        )
+    };
+
+    // Un validateur resté en ligne : il voit la proposition et le quorum de
+    // prévotes du round 0, et retient le bloc comme « valide ».
+    let me = (0..4u16).find(|i| *i != p0).unwrap();
+    let mut online = Engine::new(CHAIN, 1, validators.clone(), Some(me), Params::default());
+    online.start(&mut AcceptAll);
+    online.on_proposal(
+        proposal(0, b.clone()).sign(&keys[usize::from(p0)]),
+        &mut AcceptAll,
+    );
+    for i in (0..4u16).filter(|i| *i != me) {
+        online.on_vote(prevote(0, i), &mut AcceptAll);
+    }
+    let proof = online.proof_of_lock();
+    assert!(
+        proof.len() >= 3,
+        "preuve de verrou : {} prévotes",
+        proof.len()
+    );
+
+    // Le validateur redémarré reprend à un round où `p0` re-propose le bloc.
+    let restarted_index = (0..4u16).find(|i| *i != p0 && *i != me).unwrap();
+    let r = (1..200).find(|r| proposer_of(&keys, *r) == p0).unwrap();
+    let mut restarted = Engine::new(
+        CHAIN,
+        1,
+        validators,
+        Some(restarted_index),
+        Params::default(),
+    );
+    restarted.restore(None, r);
+    restarted.start(&mut AcceptAll);
+    let mut repro = proposal(r, b);
+    repro.pol_round = Some(0);
+    let actions = restarted.on_proposal(repro.sign(&keys[usize::from(p0)]), &mut AcceptAll);
+    let voted_for_block = |actions: &[Action]| {
+        actions.iter().any(|a| {
+            matches!(a, Action::Vote(v)
+                if v.kind == uturoa_core::VoteKind::Prevote && v.block_hash == Some(hash))
+        })
+    };
+    assert!(
+        !voted_for_block(&actions),
+        "sans la preuve, la re-proposition ne doit pas être acceptée"
+    );
+    // La preuve rediffusée arrive : il vote pour le bloc.
+    let mut voted = false;
+    for v in proof {
+        voted |= voted_for_block(&restarted.on_vote(v, &mut AcceptAll));
+    }
+    assert!(voted, "avec la preuve, la re-proposition est acceptée");
+}
