@@ -28,6 +28,15 @@ struct Counters {
     hashes: AtomicU64,
     found: AtomicU64,
     accepted: AtomicU64,
+    /// Refusées par le nœud (raison dans `last_rejection`).
+    rejected: AtomicU64,
+    /// Écartées avant l'envoi : au-delà de 100 par envoi (un bloc n'en prend
+    /// pas plus, et le nœud vérifie chacune avec RandomX). Arrive quand la
+    /// difficulté est trop basse pour la puissance de calcul. Sur un réseau
+    /// de test à blocs rapides, elle peut rester au minimum : les parts
+    /// vérifiées n'atteignent pas la cible de 2 000 par période qui la ferait
+    /// monter (lancer alors `devnet --mint-difficulty` plus haut).
+    dropped: AtomicU64,
 }
 
 /// État affiché par la page.
@@ -39,6 +48,10 @@ pub struct MinerStatus {
     pub hashes_per_second: f64,
     pub found: u64,
     pub accepted: u64,
+    pub rejected: u64,
+    pub dropped: u64,
+    /// Raison du dernier refus du nœud.
+    pub last_rejection: Option<String>,
     pub difficulty: Option<u64>,
     pub last_error: Option<String>,
 }
@@ -48,6 +61,7 @@ pub struct Miner {
     counters: Arc<Counters>,
     work: Arc<Mutex<Option<Work>>>,
     last_error: Arc<Mutex<Option<String>>>,
+    last_rejection: Arc<Mutex<Option<String>>>,
     handles: Vec<JoinHandle<()>>,
     threads: usize,
     beneficiary: Option<Address>,
@@ -61,6 +75,7 @@ impl Default for Miner {
             counters: Arc::new(Counters::default()),
             work: Arc::new(Mutex::new(None)),
             last_error: Arc::new(Mutex::new(None)),
+            last_rejection: Arc::new(Mutex::new(None)),
             handles: Vec::new(),
             threads: 0,
             beneficiary: None,
@@ -97,12 +112,13 @@ impl Miner {
 
         // Travail et envoi des parts.
         {
-            let (stop, work, found, counters, err, node) = (
+            let (stop, work, found, counters, err, rejection, node) = (
                 self.stop.clone(),
                 self.work.clone(),
                 found.clone(),
                 self.counters.clone(),
                 self.last_error.clone(),
+                self.last_rejection.clone(),
                 node,
             );
             self.handles.push(std::thread::spawn(move || {
@@ -127,8 +143,13 @@ impl Miner {
                         .map(|mut f| std::mem::take(&mut *f))
                         .unwrap_or_default();
                     if !batch.is_empty() {
-                        if let Ok(n) = node.submit_shares(&batch) {
+                        if let Ok((n, refused)) = node.submit_shares(&batch) {
                             counters.accepted.fetch_add(n, Ordering::Relaxed);
+                            let count = u64::try_from(refused.len()).unwrap_or(0);
+                            counters.rejected.fetch_add(count, Ordering::Relaxed);
+                            if let (Some(last), Ok(mut slot)) = (refused.last(), rejection.lock()) {
+                                *slot = Some(last.clone());
+                            }
                         }
                     }
                     std::thread::sleep(Duration::from_secs(2));
@@ -169,6 +190,8 @@ impl Miner {
                             // Pas plus de 100 parts par envoi (un bloc n'en prend pas plus).
                             if f.len() < 100 {
                                 f.push(share);
+                            } else {
+                                counters.dropped.fetch_add(1, Ordering::Relaxed);
                             }
                         }
                     }
@@ -208,6 +231,9 @@ impl Miner {
             hashes_per_second: rate,
             found: self.counters.found.load(Ordering::Relaxed),
             accepted: self.counters.accepted.load(Ordering::Relaxed),
+            rejected: self.counters.rejected.load(Ordering::Relaxed),
+            dropped: self.counters.dropped.load(Ordering::Relaxed),
+            last_rejection: self.last_rejection.lock().ok().and_then(|e| e.clone()),
             difficulty: self
                 .work
                 .lock()
