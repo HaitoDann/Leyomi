@@ -5,25 +5,27 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Explorateur Leyomi</title>
 <style>
-:root{--bg:#f6f7f9;--card:#fff;--fg:#17202b;--muted:#5a6675;--line:#dde2e8;--accent:#1f5f7a;--ok:#2f7a4a;--warn:#a36a00}
-@media (prefers-color-scheme:dark){:root{--bg:#0f141a;--card:#161d25;--fg:#e6ebf0;--muted:#9aa7b5;--line:#2a3541;--accent:#6fb4d1;--ok:#6cc58f;--warn:#e0b04f}}
+:root{--bg:#111010;--card:#1A1817;--fg:#EFE7DD;--muted:#A39A90;--line:#2A2624;--accent:#E8662C;--flame:#F29A5C;--ok:#F29A5C;--warn:#E0B04F;color-scheme:dark}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--flame)}
+.brand{display:flex;align-items:center;gap:10px}.brand b{font-weight:400;font-size:1.5rem;letter-spacing:-.02em}
+.tile:first-child{background:radial-gradient(120% 140% at 0% 0%,rgba(232,102,44,.16) 0%,rgba(232,102,44,0) 60%),var(--card)}
 main{max-width:1000px;margin:0 auto;padding:24px 16px 48px;display:flex;flex-direction:column;gap:20px}
 h1{margin:0;font-size:1.6rem}h2{margin:0 0 10px;font-size:1.1rem}
 .sub{color:var(--muted)}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
-.tile,.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:12px 14px}
-.tile b{display:block;font-size:1.25rem;font-variant-numeric:tabular-nums}
+.tile,.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.tile b{display:block;font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-weight:500;font-size:1.35rem;font-variant-numeric:tabular-nums}
 .tile span{color:var(--muted);font-size:.85rem}
 .scroll{overflow-x:auto}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums;font-size:.9rem}
 th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);white-space:nowrap}
 th{color:var(--muted);font-weight:600}
-code{font-family:ui-monospace,Menlo,monospace;font-size:.85em}
+code{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:.85em}
 form{display:flex;gap:8px;flex-wrap:wrap}
-input{flex:1;min-width:0;padding:8px;border:1px solid var(--line);border-radius:4px;background:var(--card);color:var(--fg)}
-button{padding:8px 14px;border:0;border-radius:4px;background:var(--accent);color:var(--bg);font-weight:600;cursor:pointer}
+input{flex:1;min-width:0;min-height:44px;padding:8px 12px;border:1px solid #3A3532;border-radius:6px;background:var(--card);color:var(--fg);font:inherit}
+button{min-height:44px;padding:8px 18px;border:0;border-radius:6px;background:var(--accent);color:var(--bg);font:inherit;font-weight:600;cursor:pointer}
 .ok{color:var(--ok)}.warn{color:var(--warn)}
 pre{white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
 </style>
@@ -31,7 +33,7 @@ pre{white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
 <body>
 <main>
   <header>
-    <h1>Explorateur Leyomi</h1>
+    <h1 class="brand"><svg width="34" height="27" viewBox="0 0 100 80" aria-hidden="true"><circle cx="38" cy="40" r="26" fill="none" stroke="#EFE7DD" stroke-width="6"/><circle cx="62" cy="40" r="26" fill="none" stroke="#EFE7DD" stroke-width="6"/><path d="M50 16.93 A26 26 0 0 1 50 63.07 A26 26 0 0 1 50 16.93 Z" fill="#E8662C"/></svg><b>leyomi</b><span class="sub" style="font-size:.85rem;font-weight:400">explorateur</span></h1>
     <div class="sub" id="chain">Connexion au nœud…</div>
   </header>
 
@@ -80,7 +82,7 @@ async function refresh() {
     document.getElementById('chain').textContent = `Chaîne ${s.chain_id} · protocole ${s.protocol_version} · ${s.peers} pair(s)`;
     const tiles = [
       ['Hauteur', s.height.toLocaleString('fr-FR')],
-      ['En circulation', coins(s.supply) + ' pièces'],
+      ['En circulation', coins(s.supply) + ' LEYO'],
       ['Validateurs', s.validators],
       ['Difficulté de frappe', s.mint.difficulty.toLocaleString('fr-FR')],
       ['Parts (période)', s.mint.period_shares],
@@ -123,7 +125,7 @@ document.getElementById('search').addEventListener('submit', async (e) => {
   e.preventDefault();
   const a = await get('/accounts/' + encodeURIComponent(document.getElementById('addr').value.trim()));
   document.getElementById('account').textContent = a.error ? a.error :
-    `Solde : ${coins(a.balance)} pièces\nNonce : ${a.nonce}\nClé connue : ${a.key_known ? 'oui' : 'non'}` +
+    `Solde : ${coins(a.balance)} LEYO\nNonce : ${a.nonce}\nClé connue : ${a.key_known ? 'oui' : 'non'}` +
     (a.multisig ? `\nMultisignature : ${a.multisig.threshold} sur ${a.multisig.signers.length}` : '');
 });
 

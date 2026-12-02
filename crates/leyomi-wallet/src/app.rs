@@ -409,13 +409,13 @@ fn prepare(
         .ok_or_else(|| anyhow!("montant trop grand"))?;
     let remaining = balance.checked_sub(total).ok_or_else(|| {
         anyhow!(
-            "solde insuffisant : {} pièces disponibles",
+            "solde insuffisant : {} LEYO disponibles",
             format_coins(balance)
         )
     })?;
     if remaining != 0 && remaining < MIN_RESERVE {
         bail!(
-            "il resterait {} pièce : un solde doit être nul ou d'au moins {} pièce",
+            "il resterait {} LEYO : un solde doit être nul ou d'au moins {} LEYO",
             format_coins(remaining),
             format_coins(MIN_RESERVE)
         );
@@ -458,7 +458,7 @@ fn prepare_send(node: &Node, key: &KeyPair, r: &SendReq) -> Result<Prepared> {
     if fresh {
         if amount < MIN_RESERVE {
             bail!(
-                "ce destinataire n'a encore jamais rien reçu : il faut lui envoyer au moins {} pièce",
+                "ce destinataire n'a encore jamais rien reçu : il faut lui envoyer au moins {} LEYO",
                 format_coins(MIN_RESERVE)
             );
         }
@@ -532,7 +532,7 @@ async fn delegate(State(s): State<Shared>, Json(r): Json<DelegateReq>) -> ApiRes
             k,
             TxBody::Delegate { validator, amount },
             amount,
-            vec!["Les pièces déléguées sont rendues 21 jours après leur retrait.".into()],
+            vec!["Les LEYO délégués sont rendus 21 jours après leur retrait.".into()],
         )
     })
     .await

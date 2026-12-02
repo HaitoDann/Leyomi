@@ -5,41 +5,44 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Portefeuille Leyomi</title>
 <style>
-:root{--bg:#f4f6f8;--card:#fff;--fg:#17202b;--muted:#5a6675;--line:#dde2e8;--accent:#1f5f7a;--accent-fg:#fff;--ok:#2f7a4a;--warn:#a36a00;--bad:#b3261e}
-@media (prefers-color-scheme:dark){:root{--bg:#0f141a;--card:#161d25;--fg:#e6ebf0;--muted:#9aa7b5;--line:#2a3541;--accent:#6fb4d1;--accent-fg:#0f141a;--ok:#6cc58f;--warn:#e0b04f;--bad:#f08a80}}
+:root{--bg:#111010;--card:#1A1817;--panel:#211E1C;--fg:#EFE7DD;--muted:#A39A90;--line:#2A2624;--strong-line:#3A3532;--accent:#E8662C;--accent-fg:#111010;--flame:#F29A5C;--ok:#F29A5C;--warn:#E0B04F;--bad:#F08A80;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
-body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif}
+body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
+a{color:var(--flame)}
+.brand{display:flex;align-items:center;gap:10px}.brand b{font-weight:400;font-size:1.45rem;letter-spacing:-.02em}
+.glow{background:radial-gradient(110% 150% at 100% 0%,rgba(232,102,44,.18) 0%,rgba(232,102,44,0) 55%),var(--card)}
 main{max-width:760px;margin:0 auto;padding:24px 16px 48px;display:flex;flex-direction:column;gap:16px}
 header{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 h1{margin:0;font-size:1.4rem}h2{margin:0 0 10px;font-size:1.05rem}
-.card{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:20px;display:flex;flex-direction:column;gap:10px}
 .muted{color:var(--muted)}.ok{color:var(--ok)}.warn{color:var(--warn)}.bad{color:var(--bad)}
 label{display:flex;flex-direction:column;gap:4px;font-size:.9rem;color:var(--muted)}
-input,select,textarea{font:inherit;padding:8px 10px;border:1px solid var(--line);border-radius:4px;background:var(--bg);color:var(--fg);width:100%}
+input,select,textarea{font:inherit;min-height:44px;padding:8px 12px;border:1px solid var(--strong-line);border-radius:6px;background:var(--bg);color:var(--fg);width:100%}
+input:focus,select:focus,textarea:focus{border-color:var(--accent)}
 textarea{min-height:72px;resize:vertical}
-button{font:inherit;font-weight:600;padding:8px 14px;border:0;border-radius:4px;background:var(--accent);color:var(--accent-fg);cursor:pointer}
-button.secondary{background:transparent;color:var(--accent);border:1px solid var(--line)}
+button{font:inherit;font-weight:600;min-height:44px;padding:8px 18px;border:0;border-radius:6px;background:var(--accent);color:var(--accent-fg);cursor:pointer}
+button.secondary{background:transparent;color:var(--fg);border:1px solid var(--strong-line);font-weight:500}
 button:disabled{opacity:.5;cursor:default}
 button:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:end}.row>*{flex:1;min-width:0}
 nav{display:flex;gap:4px;flex-wrap:wrap}
-nav button{background:transparent;color:var(--fg);border:1px solid var(--line)}
-nav button[aria-current="page"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
-.phrase{font-family:ui-monospace,Menlo,monospace;background:var(--bg);border:1px dashed var(--warn);border-radius:4px;padding:12px;line-height:1.9;word-spacing:6px}
-.big{font-size:1.8rem;font-weight:700;font-variant-numeric:tabular-nums}
+nav button{background:transparent;color:#C9C0B5;border:0;font-weight:500}
+nav button[aria-current="page"]{background:rgba(232,102,44,.12);color:var(--flame);font-weight:600}
+.phrase{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;background:var(--bg);border:1px dashed var(--warn);border-radius:4px;padding:12px;line-height:1.9;word-spacing:6px}
+.big{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:2.4rem;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
 table{border-collapse:collapse;width:100%;font-variant-numeric:tabular-nums}
 td,th{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line)}
 th{color:var(--muted);font-weight:600;font-size:.85rem}
-.addr{font-family:ui-monospace,Menlo,monospace;font-size:.82rem;word-break:break-all}
-.msg{padding:10px 12px;border-radius:4px;background:var(--bg);border:1px solid var(--line)}
+.addr{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;word-break:break-all}
+.msg{padding:12px 14px;border-radius:8px;background:var(--panel);border:1px solid var(--line)}
 .scroll{overflow-x:auto}
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>Portefeuille Leyomi</h1>
+    <h1 class="brand"><svg width="34" height="27" viewBox="0 0 100 80" aria-hidden="true"><circle cx="38" cy="40" r="26" fill="none" stroke="#EFE7DD" stroke-width="6"/><circle cx="62" cy="40" r="26" fill="none" stroke="#EFE7DD" stroke-width="6"/><path d="M50 16.93 A26 26 0 0 1 50 63.07 A26 26 0 0 1 50 16.93 Z" fill="#E8662C"/></svg><b>leyomi</b><span class="muted" style="font-size:.85rem;font-weight:400">portefeuille</span></h1>
     <div class="row" style="flex:0 0 auto">
       <span id="node-pill" class="muted"></span>
       <button id="lock-btn" class="secondary" hidden>Verrouiller</button>
@@ -56,7 +59,7 @@ th{color:var(--muted);font-weight:600;font-size:.85rem}
       <button id="restore-btn" class="secondary">Restaurer avec mes 12 mots</button>
     </div>
     <div id="new-box" hidden>
-      <p><b>Notez ces 12 mots sur papier</b>, dans l'ordre, et gardez-les en lieu sûr. Ils sont la seule façon de récupérer vos pièces si cet ordinateur est perdu. Personne ne pourra vous les redonner.</p>
+      <p><b>Notez ces 12 mots sur papier</b>, dans l'ordre, et gardez-les en lieu sûr. Ils sont la seule façon de récupérer vos LEYO si cet ordinateur est perdu. Personne ne pourra vous les redonner.</p>
       <div id="new-phrase" class="phrase"></div>
     </div>
     <div id="restore-box" hidden>
@@ -89,7 +92,7 @@ th{color:var(--muted);font-weight:600;font-size:.85rem}
       <button data-tab="settings">Réglages</button>
     </nav>
 
-    <section data-panel="accounts" class="card" style="margin-top:12px">
+    <section data-panel="accounts" class="card glow" style="margin-top:12px">
       <div><span class="muted">Total</span><div id="total" class="big">–</div></div>
       <div class="scroll"><table>
         <thead><tr><th>Compte</th><th>Adresse</th><th>Solde</th></tr></thead>
@@ -102,11 +105,11 @@ th{color:var(--muted);font-weight:600;font-size:.85rem}
     </section>
 
     <section data-panel="send" class="card" style="margin-top:12px" hidden>
-      <h2>Envoyer des pièces</h2>
+      <h2>Envoyer des LEYO</h2>
       <label>Depuis<select id="send-from"></select></label>
       <label>Vers (adresse ley1…)<input id="send-to" autocomplete="off" spellcheck="false"></label>
       <div class="row">
-        <label>Montant (pièces)<input id="send-amount" inputmode="decimal" placeholder="12,5"></label>
+        <label>Montant (LEYO)<input id="send-amount" inputmode="decimal" placeholder="12,5"></label>
         <label>Mémo (facultatif, 64 octets)<input id="send-memo" maxlength="64"></label>
       </div>
       <button id="preview-btn">Vérifier</button>
@@ -115,25 +118,25 @@ th{color:var(--muted);font-weight:600;font-size:.85rem}
     </section>
 
     <section data-panel="mine" class="card" style="margin-top:12px" hidden>
-      <h2>Frapper des pièces</h2>
-      <p class="muted">Votre ordinateur calcule des parts RandomX. Tous les 50 blocs (environ 10 minutes sur le réseau principal), les pièces frappées sont partagées entre les parts incluses dans les blocs, au prorata. Cela utilise le processeur : laissez au moins un cœur libre.</p>
+      <h2>Le foyer</h2>
+      <p class="muted">Votre ordinateur calcule des parts RandomX. Tous les 50 blocs (environ 10 minutes sur le réseau principal), les LEYO frappés sont partagés entre les parts incluses dans les blocs, au prorata. Cela utilise le processeur : laissez au moins un cœur libre.</p>
       <div class="row">
         <label>Compte qui reçoit<select id="mine-account"></select></label>
         <label>Cœurs utilisés<input id="mine-threads" type="number" min="1" max="64"></label>
       </div>
       <div class="row">
-        <button id="mine-start">Démarrer</button>
-        <button id="mine-stop" class="secondary">Arrêter</button>
+        <button id="mine-start">Allumer le foyer</button>
+        <button id="mine-stop" class="secondary">Éteindre</button>
       </div>
-      <div id="mine-status" class="msg">Arrêté.</div>
+      <div id="mine-status" class="msg">Foyer éteint.</div>
     </section>
 
     <section data-panel="delegate" class="card" style="margin-top:12px" hidden>
       <h2>Déléguer à un validateur</h2>
-      <p class="muted">Vos pièces restent à vous ; elles aident un validateur à être choisi, et vous recevez une part de ses récompenses (après sa commission). Retirer une délégation prend 21 jours. Si le validateur triche, 1 % de votre délégation est perdu.</p>
+      <p class="muted">Vos LEYO restent à vous ; elles aident un validateur à être choisi, et vous recevez une part de ses récompenses (après sa commission). Retirer une délégation prend 21 jours. Si le validateur triche, 1 % de votre délégation est perdu.</p>
       <label>Depuis<select id="del-from"></select></label>
       <label>Validateur<select id="del-validator"></select></label>
-      <label>Montant (pièces)<input id="del-amount" inputmode="decimal"></label>
+      <label>Montant (LEYO)<input id="del-amount" inputmode="decimal"></label>
       <button id="del-preview">Vérifier</button>
       <div id="del-result" class="msg" hidden></div>
       <button id="del-send" hidden>Confirmer la délégation</button>
@@ -192,7 +195,7 @@ async function refresh() {
 async function overview() {
   try {
     const o = await api('/overview');
-    $('total').textContent = o.total_text + ' pièces';
+    $('total').textContent = o.total_text + ' LEYO';
     $('accounts').innerHTML = o.accounts.map(a =>
       `<tr><td>${esc(a.label)}</td><td class="addr">${esc(a.address)}</td><td>${esc(a.balance_text)}</td></tr>`).join('');
     showError(o.node_ok ? null : 'Nœud injoignable : ' + o.node_error + ' (Réglages pour changer de nœud)');
@@ -249,7 +252,7 @@ function sendBody() {
   return {from: Number($('send-from').value), to: $('send-to').value, amount: $('send-amount').value, memo: $('send-memo').value};
 }
 function previewHtml(p) {
-  return `Frais : <b>${esc(p.fee_text)}</b> pièce<br>Total débité : <b>${esc(p.total_text)}</b> pièces<br>Solde après : ${esc(p.remaining_text)} pièces` +
+  return `Frais : <b>${esc(p.fee_text)}</b> LEYO<br>Total débité : <b>${esc(p.total_text)}</b> LEYO<br>Solde après : ${esc(p.remaining_text)} LEYO` +
     (p.warnings.length ? '<br>' + p.warnings.map(w => `<span class="warn">${esc(w)}</span>`).join('<br>') : '');
 }
 $('preview-btn').onclick = async () => {
@@ -276,13 +279,13 @@ async function minerStatus() {
   try {
     const m = await api('/miner');
     $('mine-status').innerHTML = m.running
-      ? `<span class="ok">En cours</span> sur ${m.threads} cœur(s) · ${m.hashes_per_second.toFixed(1)} calculs/s · difficulté ${m.difficulty ?? '…'}` +
+      ? `<span class="ok">En chauffe</span> sur ${m.threads} cœur(s) · ${m.hashes_per_second.toFixed(1)} calculs/s · difficulté ${m.difficulty ?? '…'}` +
         `<br>${m.found} part(s) trouvée(s) : ${m.accepted} acceptée(s) par le nœud` +
         (m.rejected ? `, ${m.rejected} refusée(s)` : '') +
         (m.dropped ? `, ${m.dropped} écartée(s) avant l’envoi <span class="muted">(votre machine trouve plus de parts que le nœud ne peut en vérifier : 100 par envoi au plus ; sur le réseau principal, la difficulté s’ajuste pour l’éviter)</span>` : '') +
         (m.last_rejection ? `<br><span class="muted">Dernier refus : ${esc(m.last_rejection)}</span>` : '') +
         (m.last_error ? `<br><span class="warn">${esc(m.last_error)}</span>` : '')
-      : 'Arrêté.';
+      : 'Foyer éteint.';
   } catch (e) { /* page verrouillée */ }
 }
 $('mine-start').onclick = async () => {
