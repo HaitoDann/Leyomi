@@ -1,8 +1,9 @@
 //! Stockage redb : blocs validés, leurs certificats, et instantanés d'état.
 
+use crate::history::{self, HistoryEntry};
 use anyhow::{Context, Result};
 use leyomi_consensus::SignGuard;
-use leyomi_core::{Block, CommitCertificate, decode, encode};
+use leyomi_core::{Address, Block, CommitCertificate, decode, encode};
 use leyomi_state::State;
 use redb::{Database, ReadableTable, TableDefinition};
 use std::path::Path;
@@ -11,6 +12,8 @@ const BLOCKS: TableDefinition<u64, &[u8]> = TableDefinition::new("blocks");
 const COMMITS: TableDefinition<u64, &[u8]> = TableDefinition::new("commits");
 const SNAPSHOTS: TableDefinition<u64, &[u8]> = TableDefinition::new("snapshots");
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
+/// Historique par adresse (hors protocole) : clé `history::key`.
+const HISTORY: TableDefinition<&[u8], &[u8]> = TableDefinition::new("history");
 const GUARD: &str = "guard";
 const LOCK: &str = "lock";
 
@@ -27,6 +30,7 @@ impl Store {
         tx.open_table(COMMITS)?;
         tx.open_table(SNAPSHOTS)?;
         tx.open_table(META)?;
+        tx.open_table(HISTORY)?;
         tx.commit()?;
         Ok(Self { db })
     }
@@ -39,12 +43,34 @@ impl Store {
         commit: &CommitCertificate,
         snapshot: Option<&State>,
     ) -> Result<()> {
+        self.put_with_history(block, commit, snapshot, &[])
+    }
+
+    /// Enregistre un bloc validé avec les lignes d'historique qu'il produit,
+    /// en une seule transaction.
+    pub fn put_with_history(
+        &self,
+        block: &Block,
+        commit: &CommitCertificate,
+        snapshot: Option<&State>,
+        lines: &[(Address, HistoryEntry)],
+    ) -> Result<()> {
         let h = block.header.height;
         let tx = self.db.begin_write()?;
         {
             tx.open_table(BLOCKS)?.insert(h, encode(block).as_slice())?;
             tx.open_table(COMMITS)?
                 .insert(h, encode(commit).as_slice())?;
+            if !lines.is_empty() {
+                let mut t = tx.open_table(HISTORY)?;
+                for (seq, (who, line)) in lines.iter().enumerate() {
+                    let seq = u32::try_from(seq).unwrap_or(u32::MAX);
+                    t.insert(
+                        history::key(who, h, seq).as_slice(),
+                        encode(line).as_slice(),
+                    )?;
+                }
+            }
             if let Some(state) = snapshot {
                 let mut t = tx.open_table(SNAPSHOTS)?;
                 t.insert(h, encode(state).as_slice())?;
@@ -101,6 +127,31 @@ impl Store {
         let tx = self.db.begin_read()?;
         let t = tx.open_table(SNAPSHOTS)?;
         Ok(t.last()?.map(|(k, v)| (k.value(), v.value().to_vec())))
+    }
+
+    /// Historique d'une adresse, du plus récent au plus ancien : au plus
+    /// `limit` lignes, de hauteur strictement inférieure à `before`.
+    pub fn history(
+        &self,
+        address: &Address,
+        before: u64,
+        limit: usize,
+    ) -> Result<Vec<HistoryEntry>> {
+        let tx = self.db.begin_read()?;
+        let t = tx.open_table(HISTORY)?;
+        let start = history::key(address, 0, 0);
+        let end = history::key(address, before, 0);
+        let mut out = Vec::new();
+        for item in t.range(start.as_slice()..end.as_slice())?.rev() {
+            let (_, v) = item?;
+            if let Ok(line) = decode::<HistoryEntry>(v.value()) {
+                out.push(line);
+            }
+            if out.len() >= limit {
+                break;
+            }
+        }
+        Ok(out)
     }
 
     /// Installe un état reçu d'un pair, avec son bloc et son certificat.

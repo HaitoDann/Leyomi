@@ -225,6 +225,11 @@ impl State {
         self.staking.set_at(self.height.saturating_add(1))
     }
 
+    /// Tous les comptes, par adresse.
+    pub fn accounts(&self) -> impl Iterator<Item = (&Address, &Account)> {
+        self.accounts.iter()
+    }
+
     pub fn account(&self, address: &Address) -> Option<&Account> {
         self.accounts.get(address)
     }

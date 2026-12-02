@@ -389,7 +389,9 @@ impl Chain {
         let next = self.verify(&block, u64::MAX)?;
         let snapshot =
             (next.height.checked_rem(self.snapshot_interval) == Some(0)).then_some(&next);
-        self.store.put(&block, &commit, snapshot)?;
+        let lines = crate::history::entries_for_block(&self.state, &next, &block);
+        self.store
+            .put_with_history(&block, &commit, snapshot, &lines)?;
         self.state = next;
         self.last_header = Some(block.header);
         Ok(())

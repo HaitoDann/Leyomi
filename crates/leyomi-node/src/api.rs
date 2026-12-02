@@ -9,7 +9,7 @@
 
 use crate::network::NetMessage;
 use crate::node::{SharedRef, lock};
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
@@ -31,6 +31,7 @@ pub fn router(shared: SharedRef) -> Router {
         .route("/explorer", get(|| async { Html(EXPLORER) }))
         .route("/status", get(status))
         .route("/accounts/{address}", get(account))
+        .route("/accounts/{address}/history", get(history))
         .route("/blocks/{height}", get(block))
         .route("/validators", get(validators))
         .route("/mint/work", get(mint_work))
@@ -101,6 +102,52 @@ fn bascule_json(st: &leyomi_state::State) -> Value {
         "required_candidates": MIN_READY_CANDIDATES,
         "epoch_blocks": st.epoch_blocks(),
     })
+}
+
+#[derive(serde::Deserialize)]
+struct HistoryQuery {
+    /// Lignes de hauteur strictement inférieure (pagination).
+    before: Option<u64>,
+    limit: Option<usize>,
+}
+
+/// Historique d'une adresse tenu par ce nœud (hors protocole), du plus
+/// récent au plus ancien. `delta` est l'effet signé sur le solde, en unités.
+async fn history(
+    State(shared): State<SharedRef>,
+    Path(address): Path<String>,
+    Query(q): Query<HistoryQuery>,
+) -> Response {
+    let Ok(addr) = address.parse::<Address>() else {
+        return error(StatusCode::BAD_REQUEST, "adresse invalide");
+    };
+    let limit = q.limit.unwrap_or(50).clamp(1, 500);
+    let s = lock(&shared);
+    let lines = match s
+        .chain
+        .store()
+        .history(&addr, q.before.unwrap_or(u64::MAX), limit)
+    {
+        Ok(l) => l,
+        Err(_) => return error(StatusCode::INTERNAL_SERVER_ERROR, "historique illisible"),
+    };
+    let list: Vec<Value> = lines
+        .iter()
+        .map(|l| {
+            json!({
+                "height": l.height,
+                "time_ms": l.time_ms,
+                "kind": l.kind.as_str(),
+                "amount": l.amount.to_string(),
+                "fee": l.fee.to_string(),
+                "delta": l.delta().to_string(),
+                "counterparty": l.counterparty.map(|a| a.to_string()),
+                "memo": l.memo.as_ref().map(|m| String::from_utf8_lossy(m).into_owned()),
+                "txid": l.txid.map(|h| hash_to_hex(&h)),
+            })
+        })
+        .collect();
+    Json(json!({ "address": addr.to_string(), "history": list })).into_response()
 }
 
 async fn account(State(shared): State<SharedRef>, Path(address): Path<String>) -> Response {

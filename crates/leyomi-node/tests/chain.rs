@@ -287,3 +287,64 @@ fn late_precommits_complete_the_stored_certificate() {
     assert_eq!(next.last_commit.as_ref().unwrap().signatures.len(), 4);
     assert!(chain.verify(&next, u64::MAX).is_ok());
 }
+
+/// L'historique par adresse : la frappe partagée en fin de période, puis un
+/// envoi vu des deux côtés ; la somme des effets égale le solde.
+#[test]
+fn history_records_mint_and_transfers() {
+    use leyomi_node::history::HistoryKind;
+    let dir = tempfile::tempdir().unwrap();
+    let (genesis, kps) = setup(4);
+    let mut chain = Chain::open(dir.path(), &genesis, Box::new(FakePow)).unwrap();
+    let miner_kp = KeyPair::generate();
+    let miner = Address::from_public_key(&miner_kp.public_key());
+    advance(&mut chain, &kps, 50, miner);
+    let lines = chain.store().history(&miner, u64::MAX, 10).unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].kind, HistoryKind::Mint);
+    assert_eq!(lines[0].height, 50);
+    assert_eq!(lines[0].amount, chain.state().balance(&miner));
+
+    let bob = Address::from_bytes([0xB0; 20]);
+    let mut tx = Transaction {
+        chain_id: "leyomi-test".into(),
+        sender: miner,
+        nonce: 1,
+        fee: 0,
+        body: TxBody::Transfer {
+            to: bob,
+            amount: 3 * UNITS_PER_COIN,
+            memo: Some(b"merci".to_vec()),
+        },
+    };
+    tx.fee = chain
+        .state()
+        .required_fee(&tx.clone().sign(&miner_kp, true))
+        * 2;
+    let stx = tx.sign(&miner_kp, true);
+    let h = chain.height() + 1;
+    let block = chain
+        .build_block(0, vec![stx], vec![], vec![], 1_000 + h * 12_000)
+        .unwrap();
+    let commit = certify(&chain, &block, &kps);
+    chain.commit_block(block, commit).unwrap();
+
+    let sent = chain.store().history(&miner, u64::MAX, 10).unwrap();
+    assert_eq!(sent[0].kind, HistoryKind::Sent);
+    assert_eq!(sent[0].counterparty, Some(bob));
+    assert_eq!(sent[0].memo.as_deref(), Some(&b"merci"[..]));
+    let total: i128 = sent.iter().map(|l| l.delta()).sum();
+    assert_eq!(total, i128::from(chain.state().balance(&miner)));
+    let got = chain.store().history(&bob, u64::MAX, 10).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(got[0].kind, HistoryKind::Received);
+    assert_eq!(got[0].amount, 3 * UNITS_PER_COIN);
+    // Pagination : rien avant le bloc de l'envoi pour Bob.
+    assert!(
+        chain
+            .store()
+            .history(&bob, got[0].height, 10)
+            .unwrap()
+            .is_empty()
+    );
+}
