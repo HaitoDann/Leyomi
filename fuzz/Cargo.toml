@@ -2,7 +2,7 @@
 # avec la chaîne nightly. Lancé chaque nuit par .github/workflows/fuzz.yml.
 #   cargo +nightly fuzz run --target x86_64-unknown-linux-gnu net_message -- -max_total_time=60
 [package]
-name = "uturoa-fuzz"
+name = "leyomi-fuzz"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -13,11 +13,11 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 borsh = { version = "1", features = ["derive"] }
-uturoa-core = { path = "../crates/uturoa-core" }
-uturoa-crypto = { path = "../crates/uturoa-crypto" }
-uturoa-state = { path = "../crates/uturoa-state" }
-uturoa-consensus = { path = "../crates/uturoa-consensus" }
-uturoa-node = { path = "../crates/uturoa-node" }
+leyomi-core = { path = "../crates/leyomi-core" }
+leyomi-crypto = { path = "../crates/leyomi-crypto" }
+leyomi-state = { path = "../crates/leyomi-state" }
+leyomi-consensus = { path = "../crates/leyomi-consensus" }
+leyomi-node = { path = "../crates/leyomi-node" }
 
 [[bin]]
 name = "net_message"

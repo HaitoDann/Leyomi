@@ -5,10 +5,10 @@
 
 use borsh::{BorshDeserialize, BorshSerialize};
 use libfuzzer_sys::fuzz_target;
-use uturoa_consensus::Evidence;
-use uturoa_core::{Block, CommitCertificate, MintShare, PresenceVote, SignedTransaction};
-use uturoa_node::network::{NetMessage, SyncRequest, SyncResponse};
-use uturoa_state::State;
+use leyomi_consensus::Evidence;
+use leyomi_core::{Block, CommitCertificate, MintShare, PresenceVote, SignedTransaction};
+use leyomi_node::network::{NetMessage, SyncRequest, SyncResponse};
+use leyomi_state::State;
 
 fn canonical<T: BorshDeserialize + BorshSerialize>(bytes: &[u8]) {
     if let Ok(v) = borsh::from_slice::<T>(bytes) {
@@ -27,7 +27,7 @@ fuzz_target!(|bytes: &[u8]| {
     canonical::<Evidence>(bytes);
     canonical::<PresenceVote>(bytes);
     // Un état (instantané) n'est accepté que par décodage canonique.
-    if let Ok(state) = uturoa_core::decode_canonical::<State>(bytes) {
+    if let Ok(state) = leyomi_core::decode_canonical::<State>(bytes) {
         assert_eq!(borsh::to_vec(&state).unwrap(), bytes);
     }
 });

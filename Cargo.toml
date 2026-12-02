@@ -1,13 +1,13 @@
 [workspace]
 members = [
-    "crates/uturoa-crypto",
-    "crates/uturoa-core",
-    "crates/uturoa-consensus",
-    "crates/uturoa-state",
-    "crates/uturoa-pow",
-    "crates/uturoa-node",
-    "crates/uturoa-wallet",
-    "crates/uturoa-keystore",
+    "crates/leyomi-crypto",
+    "crates/leyomi-core",
+    "crates/leyomi-consensus",
+    "crates/leyomi-state",
+    "crates/leyomi-pow",
+    "crates/leyomi-node",
+    "crates/leyomi-wallet",
+    "crates/leyomi-keystore",
 ]
 resolver = "3"
 
@@ -16,15 +16,15 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.87"
 license = "Apache-2.0"
-repository = "https://github.com/HaitoDann/Uturoa"
+repository = "https://github.com/HaitoDann/Leyomi"
 
 [workspace.dependencies]
-uturoa-crypto = { path = "crates/uturoa-crypto" }
-uturoa-keystore = { path = "crates/uturoa-keystore" }
-uturoa-core = { path = "crates/uturoa-core" }
-uturoa-consensus = { path = "crates/uturoa-consensus" }
-uturoa-state = { path = "crates/uturoa-state" }
-uturoa-pow = { path = "crates/uturoa-pow" }
+leyomi-crypto = { path = "crates/leyomi-crypto" }
+leyomi-keystore = { path = "crates/leyomi-keystore" }
+leyomi-core = { path = "crates/leyomi-core" }
+leyomi-consensus = { path = "crates/leyomi-consensus" }
+leyomi-state = { path = "crates/leyomi-state" }
+leyomi-pow = { path = "crates/leyomi-pow" }
 anyhow = "1"
 argon2 = "0.5"
 bech32 = "0.9"

@@ -16,3 +16,4 @@ remplace.
 | 0008 | [Paiements verrouillés par condition (HTLC), sans pont](0008-htlc.md) | acceptée |
 | 0009 | [Bascule progressive et conditionnée vers la preuve d'enjeu](0009-bascule-pos.md) | acceptée |
 | 0010 | [Plafond de poids de vote à 15 % par validateur](0010-plafond-de-poids.md) | acceptée |
+| 0011 | [Le projet s'appelle Leyomi](0011-nom-leyomi.md) | acceptée |

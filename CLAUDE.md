@@ -1,4 +1,4 @@
-# CLAUDE.md : contexte de travail sur Uturoa
+# CLAUDE.md : contexte de travail sur Leyomi
 
 À lire en début de session. Les règles du protocole sont dans `SPEC.md`.
 
@@ -44,15 +44,15 @@ Monnaie minimaliste en Rust : une seule fonction, envoyer de la valeur.
 
 | Crate | Rôle |
 |---|---|
-| `uturoa-crypto` | Clés ed25519 typées, adresses `utu1…`, BLAKE3, Merkle, étiquettes de domaine `utu/…` |
-| `uturoa-core` | Montants et constantes d'émission, comptes et multisignatures, transactions, parts de frappe, blocs, votes, paramètres |
-| `uturoa-consensus` | Moteur Tendermint (machine à états pure), garde anti-double signature, preuves d'équivoque |
-| `uturoa-state` | Machine d'état : comptes, réserve, envois, multisignatures, frais dynamiques, melt, frappe (parts, partage, difficulté ; RandomX abstrait par `PowHasher`), forge (partagée par `staking`) |
-| `uturoa-state::staking` | Validateurs, délégation, présence (certificat du bloc précédent), mise à l'écart, restitution, double signature, récompenses par époque, signal de mise à jour, bascule |
-| `uturoa-pow` | RandomX (crate `randomx-rs`, C++ : il faut CMake et un compilateur C++) : vérification en mode léger et minage |
-| `uturoa-node` | Nœud : genèse JSON, stockage redb (blocs, certificats, instantanés, garde et verrou de consensus), chaîne, mempool, réseau libp2p **ouvert** (gossip, rattrapage, instantané), boucle de consensus, soumission automatique des preuves d'équivoque, API HTTP et explorateur (`--api`), client de test ; commandes `devnet`, `run`, `info`, `new-key`, `mine`, `send` |
-| `uturoa-wallet` | Portefeuille de bureau : page locale sur 127.0.0.1 (jeton aléatoire), phrase de 12 mots chiffrée, comptes dérivés, envoi avec aperçu, mineur RandomX multicœur, délégation |
-| `uturoa-keystore` | Fichiers de clés chiffrés ; mot de passe par `UTUROA_KEY_PASSWORD` ou fichier |
+| `leyomi-crypto` | Clés ed25519 typées, adresses `ley1…`, BLAKE3, Merkle, étiquettes de domaine `ley/…` |
+| `leyomi-core` | Montants et constantes d'émission, comptes et multisignatures, transactions, parts de frappe, blocs, votes, paramètres |
+| `leyomi-consensus` | Moteur Tendermint (machine à états pure), garde anti-double signature, preuves d'équivoque |
+| `leyomi-state` | Machine d'état : comptes, réserve, envois, multisignatures, frais dynamiques, melt, frappe (parts, partage, difficulté ; RandomX abstrait par `PowHasher`), forge (partagée par `staking`) |
+| `leyomi-state::staking` | Validateurs, délégation, présence (certificat du bloc précédent), mise à l'écart, restitution, double signature, récompenses par époque, signal de mise à jour, bascule |
+| `leyomi-pow` | RandomX (crate `randomx-rs`, C++ : il faut CMake et un compilateur C++) : vérification en mode léger et minage |
+| `leyomi-node` | Nœud : genèse JSON, stockage redb (blocs, certificats, instantanés, garde et verrou de consensus), chaîne, mempool, réseau libp2p **ouvert** (gossip, rattrapage, instantané), boucle de consensus, soumission automatique des preuves d'équivoque, API HTTP et explorateur (`--api`), client de test ; commandes `devnet`, `run`, `info`, `new-key`, `mine`, `send` |
+| `leyomi-wallet` | Portefeuille de bureau : page locale sur 127.0.0.1 (jeton aléatoire), phrase de 12 mots chiffrée, comptes dérivés, envoi avec aperçu, mineur RandomX multicœur, délégation |
+| `leyomi-keystore` | Fichiers de clés chiffrés ; mot de passe par `LEYOMI_KEY_PASSWORD` ou fichier |
 
 ## 4. Commandes
 
@@ -61,21 +61,21 @@ cargo fmt --all                                         # toujours avant un comm
 cargo clippy -q --workspace --all-targets -- -D warnings
 cargo test -q --workspace
 cargo deny check                                        # failles et licences
-cargo test -q --release -p uturoa-state --test mint -- --ignored   # parcourt toute la phase de frappe
-cargo test -q --release -p uturoa-node --test bascule -- --ignored # 11 nœuds : frappe, inscription, transition (~10 min)
+cargo test -q --release -p leyomi-state --test mint -- --ignored   # parcourt toute la phase de frappe
+cargo test -q --release -p leyomi-node --test bascule -- --ignored # 11 nœuds : frappe, inscription, transition (~10 min)
 cd fuzz && cargo +nightly fuzz run --target x86_64-unknown-linux-gnu net_message -- -max_total_time=60
 
 # Réseau local
-export UTUROA_KEY_PASSWORD=pw
-uturoa-node devnet --dir net --block-interval-ms 1000   # affiche les 4 commandes run
-uturoa-node devnet --dir testnet --chain-id utu-testnet-1 --hosts IP1,IP2,IP3,IP4 --names A,B,C,D --base-port 26656   # services systemd
-uturoa-node run --genesis net/genesis.json --key net/validator-1.json --data-dir net/d1 --listen /ip4/127.0.0.1/tcp/30333 --peer …
-uturoa-node info --genesis net/genesis.json --data-dir net/d1
+export LEYOMI_KEY_PASSWORD=pw
+leyomi-node devnet --dir net --block-interval-ms 1000   # affiche les 4 commandes run
+leyomi-node devnet --dir testnet --chain-id leyomi-testnet-1 --hosts IP1,IP2,IP3,IP4 --names A,B,C,D --base-port 26656   # services systemd
+leyomi-node run --genesis net/genesis.json --key net/validator-1.json --data-dir net/d1 --listen /ip4/127.0.0.1/tcp/30333 --peer …
+leyomi-node info --genesis net/genesis.json --data-dir net/d1
 # avec --api 127.0.0.1:8545 sur un nœud : explorateur sur http://127.0.0.1:8545/
-uturoa-node new-key --out alice.json
-uturoa-node mine --api 127.0.0.1:8545 --address utu1…
-uturoa-node send --api 127.0.0.1:8545 --key alice.json --to utu1… --amount 12,5
-uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir, --port, --no-browser)
+leyomi-node new-key --out alice.json
+leyomi-node mine --api 127.0.0.1:8545 --address ley1…
+leyomi-node send --api 127.0.0.1:8545 --key alice.json --to ley1… --amount 12,5
+leyomi-wallet                       # portefeuille : ouvre le navigateur (--dir, --port, --no-browser)
 ```
 
 ## 5. Conventions
@@ -85,7 +85,7 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
   Draft, tag `vX.Y.Z` sur `main`, Publish). La version est dans `Cargo.toml`.
 - Guides : `docs/TESTNET-LOCAL.md` (en local), `docs/DEPLOYER-PROXMOX.md`
   (remplace VinX sur les mêmes conteneurs et **les mêmes ports** : 26656
-  pour le réseau, 127.0.0.1:8545 pour l'API ; service `uturoa`),
+  pour le réseau, 127.0.0.1:8545 pour l'API ; service `leyomi`),
   `docs/EXERCICES-DE-PANNE.md`.
 - **Lints stricts** : pas d'`unwrap`, pas d'`expect`, pas de `panic`, pas
   d'arithmétique non vérifiée (`checked_*` ou `saturating_*`), pas
@@ -102,7 +102,7 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
   recalcule la racine de tous les comptes : simple et correct, mais en O(n).
   À remplacer par un arbre de Merkle incrémental et un journal de
   modifications au lot 5 (nœud).
-- Le vote est pondéré : `ValidatorSet` (clés et poids) dans `uturoa-core`.
+- Le vote est pondéré : `ValidatorSet` (clés et poids) dans `leyomi-core`.
   Phase 1 : poids 1 ; phase 2 : stake total en pièces, figé à chaque calcul
   de l'ensemble, plafonné à 15 % du total (poids égaux sous 7 validateurs,
   ADR 0010). Une mise à jour adoptée entre en vigueur 14 jours après.
@@ -126,8 +126,8 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
   empreintes, et `Chain` garde l'état résultant du dernier bloc vérifié (clé :
   empreinte du bloc **entier**, jamais de l'en-tête seul).
 - `mine`, `send` et `new-key` restent des outils de test en ligne de
-  commande ; le portefeuille est `uturoa-wallet`.
-- Portefeuille : comptes dérivés par `BLAKE3-derive_key("Uturoa portefeuille
+  commande ; le portefeuille est `leyomi-wallet`.
+- Portefeuille : comptes dérivés par `BLAKE3-derive_key("Leyomi portefeuille
   v1 compte ed25519", graine BIP-39 ‖ i)` ; ne jamais changer cette chaîne,
   sinon les mêmes 12 mots ne redonnent plus les mêmes comptes.
 - Un nœud vérifie chaque part reçue avec RandomX (environ 25 ms) : un mineur
@@ -141,7 +141,7 @@ uturoa-wallet                       # portefeuille : ouvre le navigateur (--dir,
 | Lot | Contenu | État |
 |---|---|---|
 | 0 | Socle : espace de travail, crypto, keystore, CI, `SPEC.md` | fait |
-| 1 | `uturoa-core` : blocs, votes, paramètres, transactions de la liste fermée ; moteur de consensus | fait |
+| 1 | `leyomi-core` : blocs, votes, paramètres, transactions de la liste fermée ; moteur de consensus | fait |
 | 2 | État : comptes, envoi, multisignatures, frais, melt & forge | fait |
 | 3 | Frappe RandomX : `MintShare`, partage par période, difficulté | fait |
 | 4 | Preuve d'enjeu : délégation, sélection, plafond de vote, sanctions, bascule | fait |

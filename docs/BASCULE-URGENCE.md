@@ -16,8 +16,8 @@ de modifier un solde ou d'annuler un bloc validé.
 Sur chaque nœud joignable :
 
 ```bash
-uturoa-node info --genesis genesis.json --data-dir /var/lib/uturoa
-journalctl -u uturoa -n 200 --no-pager
+leyomi-node info --genesis genesis.json --data-dir /var/lib/leyomi
+journalctl -u leyomi -n 200 --no-pager
 ```
 
 Noter la **dernière hauteur validée** `H` et son **empreinte**. Tous les
@@ -39,9 +39,9 @@ Une version de protocole publiée pour l'occasion inscrit, à la hauteur
 `H + 1`, l'ensemble décidé. Chaque opérateur :
 
 ```bash
-systemctl stop uturoa
+systemctl stop leyomi
 # installer la version publiée (même procédure qu'une mise à jour)
-systemctl start uturoa
+systemctl start leyomi
 ```
 
 Les nœuds repartent de la hauteur `H` avec leurs données : rien n'est

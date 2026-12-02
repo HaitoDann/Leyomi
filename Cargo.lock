@@ -1880,6 +1880,130 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
+name = "leyomi-consensus"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "borsh",
+ "leyomi-core",
+ "leyomi-crypto",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "leyomi-core"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "leyomi-crypto",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "leyomi-crypto"
+version = "0.1.0"
+dependencies = [
+ "bech32",
+ "blake3",
+ "borsh",
+ "ed25519-dalek 2.2.0",
+ "hex",
+ "rand_core 0.6.4",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "leyomi-keystore"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "argon2",
+ "borsh",
+ "chacha20poly1305 0.10.1",
+ "hex",
+ "leyomi-crypto",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
+name = "leyomi-node"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "blake3",
+ "borsh",
+ "clap",
+ "futures",
+ "http-body-util",
+ "leyomi-consensus",
+ "leyomi-core",
+ "leyomi-crypto",
+ "leyomi-keystore",
+ "leyomi-pow",
+ "leyomi-state",
+ "libp2p",
+ "redb",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "leyomi-pow"
+version = "0.1.0"
+dependencies = [
+ "blake3",
+ "leyomi-core",
+ "leyomi-crypto",
+ "leyomi-state",
+ "randomx-rs",
+]
+
+[[package]]
+name = "leyomi-state"
+version = "0.1.0"
+dependencies = [
+ "borsh",
+ "leyomi-consensus",
+ "leyomi-core",
+ "leyomi-crypto",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "leyomi-wallet"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "axum",
+ "bip39",
+ "blake3",
+ "clap",
+ "hex",
+ "http-body-util",
+ "leyomi-core",
+ "leyomi-crypto",
+ "leyomi-keystore",
+ "leyomi-pow",
+ "leyomi-state",
+ "qrcode",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tower",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2805,6 +2929,12 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
+
+[[package]]
+name = "qrcode"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ace1a365f55004297f2cf24acfd96d02966246ca423385273b58a7dc873ee14d"
 
 [[package]]
 name = "quinn"
@@ -3827,129 +3957,6 @@ name = "utf_types"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
-
-[[package]]
-name = "uturoa-consensus"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "borsh",
- "thiserror 2.0.21",
- "uturoa-core",
- "uturoa-crypto",
-]
-
-[[package]]
-name = "uturoa-core"
-version = "0.1.0"
-dependencies = [
- "borsh",
- "thiserror 2.0.21",
- "uturoa-crypto",
-]
-
-[[package]]
-name = "uturoa-crypto"
-version = "0.1.0"
-dependencies = [
- "bech32",
- "blake3",
- "borsh",
- "ed25519-dalek 2.2.0",
- "hex",
- "rand_core 0.6.4",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "uturoa-keystore"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "argon2",
- "borsh",
- "chacha20poly1305 0.10.1",
- "hex",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "tempfile",
- "uturoa-crypto",
-]
-
-[[package]]
-name = "uturoa-node"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "blake3",
- "borsh",
- "clap",
- "futures",
- "http-body-util",
- "libp2p",
- "redb",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tower",
- "tracing",
- "tracing-subscriber",
- "uturoa-consensus",
- "uturoa-core",
- "uturoa-crypto",
- "uturoa-keystore",
- "uturoa-pow",
- "uturoa-state",
-]
-
-[[package]]
-name = "uturoa-pow"
-version = "0.1.0"
-dependencies = [
- "blake3",
- "randomx-rs",
- "uturoa-core",
- "uturoa-crypto",
- "uturoa-state",
-]
-
-[[package]]
-name = "uturoa-state"
-version = "0.1.0"
-dependencies = [
- "borsh",
- "thiserror 2.0.21",
- "uturoa-consensus",
- "uturoa-core",
- "uturoa-crypto",
-]
-
-[[package]]
-name = "uturoa-wallet"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "axum",
- "bip39",
- "blake3",
- "clap",
- "hex",
- "http-body-util",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tower",
- "uturoa-core",
- "uturoa-crypto",
- "uturoa-keystore",
- "uturoa-pow",
- "uturoa-state",
-]
 
 [[package]]
 name = "uuid"
