@@ -79,6 +79,15 @@ impl Node {
         self.call("GET", &format!("/accounts/{address}"), None)
     }
 
+    /// Historique d'une adresse tenu par le nœud, du plus récent au plus ancien.
+    pub fn history(&self, address: &str, limit: usize) -> Result<Value> {
+        self.call(
+            "GET",
+            &format!("/accounts/{address}/history?limit={limit}"),
+            None,
+        )
+    }
+
     pub fn validators(&self) -> Result<Value> {
         self.call("GET", "/validators", None)
     }

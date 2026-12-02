@@ -146,6 +146,8 @@ pub fn router_with_kdf(dir: PathBuf, token: String, kdf: Kdf) -> Router {
         .route("/accounts", post(add_account))
         .route("/node", post(set_node))
         .route("/overview", get(overview))
+        .route("/history", get(history))
+        .route("/qr", post(qr))
         .route("/validators", get(validators))
         .route("/preview", post(preview))
         .route("/send", post(send))
@@ -301,6 +303,78 @@ fn amount_of(v: &Value, field: &str) -> Amount {
         .and_then(Value::as_str)
         .and_then(|s| s.parse().ok())
         .unwrap_or(0)
+}
+
+/// Historique de tous les comptes, fusionné, du plus récent au plus ancien.
+/// Les envois d'un de vos comptes vers un autre apparaissent des deux côtés.
+async fn history(State(s): State<Shared>) -> ApiResult {
+    let (node, accounts) = {
+        let st = lock(&s);
+        if st.seed.is_none() {
+            return Err(bad("portefeuille verrouillé"));
+        }
+        (st.node(), st.accounts())
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let mut lines: Vec<Value> = Vec::new();
+        let mut error = None;
+        for a in accounts {
+            let address = a.get("address").and_then(Value::as_str).unwrap_or_default();
+            match node.history(address, 200) {
+                Ok(h) => {
+                    for mut line in h
+                        .get("history")
+                        .and_then(Value::as_array)
+                        .cloned()
+                        .unwrap_or_default()
+                    {
+                        if let Some(o) = line.as_object_mut() {
+                            o.insert(
+                                "account".into(),
+                                a.get("label").cloned().unwrap_or(Value::Null),
+                            );
+                            o.insert("address".into(), json!(address));
+                        }
+                        lines.push(line);
+                    }
+                }
+                Err(e) => error = Some(format!("{e:#}")),
+            }
+        }
+        lines.sort_by_key(|l| {
+            std::cmp::Reverse((
+                l.get("height").and_then(Value::as_u64).unwrap_or(0),
+                l.get("time_ms").and_then(Value::as_u64).unwrap_or(0),
+            ))
+        });
+        json!({ "history": lines, "error": error })
+    })
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(result))
+}
+
+#[derive(Deserialize)]
+struct QrReq {
+    text: String,
+}
+
+/// Code QR d'un texte (adresse ou lien de paiement), en SVG, calculé ici :
+/// rien ne part vers un service extérieur.
+async fn qr(Json(r): Json<QrReq>) -> ApiResult {
+    if r.text.len() > 512 {
+        return Err(bad("texte trop long pour un code QR"));
+    }
+    let code =
+        qrcode::QrCode::new(r.text.as_bytes()).map_err(|e| fail(StatusCode::BAD_REQUEST, e))?;
+    let svg = code
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(220, 220)
+        .quiet_zone(true)
+        .dark_color(qrcode::render::svg::Color("#111010"))
+        .light_color(qrcode::render::svg::Color("#EFE7DD"))
+        .build();
+    Ok(Json(json!({ "svg": svg })))
 }
 
 async fn overview(State(s): State<Shared>) -> ApiResult {

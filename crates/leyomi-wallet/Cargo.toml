@@ -26,6 +26,7 @@ bip39.workspace = true
 blake3.workspace = true
 clap.workspace = true
 hex.workspace = true
+qrcode = { version = "0.15", default-features = false, features = ["std", "svg"] }
 rand_core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
