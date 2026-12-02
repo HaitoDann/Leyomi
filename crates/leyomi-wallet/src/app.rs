@@ -149,6 +149,7 @@ pub fn router_with_kdf(dir: PathBuf, token: String, kdf: Kdf) -> Router {
         .route("/history", get(history))
         .route("/qr", post(qr))
         .route("/validators", get(validators))
+        .route("/tx/{id}", get(tx_status))
         .route("/preview", post(preview))
         .route("/send", post(send))
         .route("/delegate", post(delegate))
@@ -414,6 +415,18 @@ async fn overview(State(s): State<Shared>) -> ApiResult {
     .await
     .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json(result))
+}
+
+async fn tx_status(
+    State(s): State<Shared>,
+    axum::extract::Path(id): axum::extract::Path<String>,
+) -> ApiResult {
+    let node = lock(&s).node();
+    tokio::task::spawn_blocking(move || node.tx_status(&id))
+        .await
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .map(Json)
+        .map_err(|e| fail(StatusCode::BAD_GATEWAY, e))
 }
 
 async fn validators(State(s): State<Shared>) -> ApiResult {

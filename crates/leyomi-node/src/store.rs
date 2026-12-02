@@ -14,6 +14,8 @@ const SNAPSHOTS: TableDefinition<u64, &[u8]> = TableDefinition::new("snapshots")
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("meta");
 /// Historique par adresse (hors protocole) : clé `history::key`.
 const HISTORY: TableDefinition<&[u8], &[u8]> = TableDefinition::new("history");
+/// Index des transactions validées (hors protocole) : identifiant → hauteur.
+const TXINDEX: TableDefinition<&[u8], u64> = TableDefinition::new("txindex");
 const GUARD: &str = "guard";
 const LOCK: &str = "lock";
 
@@ -31,6 +33,7 @@ impl Store {
         tx.open_table(SNAPSHOTS)?;
         tx.open_table(META)?;
         tx.open_table(HISTORY)?;
+        tx.open_table(TXINDEX)?;
         tx.commit()?;
         Ok(Self { db })
     }
@@ -61,6 +64,12 @@ impl Store {
             tx.open_table(BLOCKS)?.insert(h, encode(block).as_slice())?;
             tx.open_table(COMMITS)?
                 .insert(h, encode(commit).as_slice())?;
+            if !block.txs.is_empty() {
+                let mut t = tx.open_table(TXINDEX)?;
+                for stx in &block.txs {
+                    t.insert(stx.id().as_slice(), h)?;
+                }
+            }
             if !lines.is_empty() {
                 let mut t = tx.open_table(HISTORY)?;
                 for (seq, (who, line)) in lines.iter().enumerate() {
@@ -152,6 +161,14 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// Hauteur du bloc qui contient la transaction `id`, si ce nœud l'a
+    /// enregistré.
+    pub fn tx_height(&self, id: &leyomi_core::Hash) -> Result<Option<u64>> {
+        let tx = self.db.begin_read()?;
+        let t = tx.open_table(TXINDEX)?;
+        Ok(t.get(id.as_slice())?.map(|v| v.value()))
     }
 
     /// Installe un état reçu d'un pair, avec son bloc et son certificat.

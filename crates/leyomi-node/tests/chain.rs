@@ -346,5 +346,8 @@ fn history_records_mint_and_transfers() {
             .history(&bob, got[0].height, 10)
             .unwrap()
             .is_empty()
-    );
+    ); // Index des transactions : l'envoi est retrouvé à sa hauteur.
+    let txid = got[0].txid.unwrap();
+    assert_eq!(chain.store().tx_height(&txid).unwrap(), Some(got[0].height));
+    assert_eq!(chain.store().tx_height(&[7u8; 32]).unwrap(), None);
 }

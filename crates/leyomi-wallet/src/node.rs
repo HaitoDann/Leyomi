@@ -88,6 +88,15 @@ impl Node {
         )
     }
 
+    /// État d'une transaction : `pending`, `confirmed` (avec `height`) ou
+    /// `unknown`.
+    pub fn tx_status(&self, id: &str) -> Result<Value> {
+        if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
+            bail!("identifiant invalide");
+        }
+        self.call("GET", &format!("/transactions/{id}"), None)
+    }
+
     pub fn validators(&self) -> Result<Value> {
         self.call("GET", "/validators", None)
     }

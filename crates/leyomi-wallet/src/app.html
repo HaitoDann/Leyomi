@@ -38,6 +38,39 @@ h2{margin:0;font-size:1.05rem;font-weight:600}
 .glow{background:radial-gradient(110% 150% at 100% 0%,rgba(232,102,44,.18) 0%,rgba(232,102,44,0) 55%),var(--card)}
 .flow{display:flex;flex-wrap:wrap;gap:20px;align-items:flex-start}
 .wide{flex:2 1 520px}.side{flex:1 1 300px}
+@keyframes strike{0%{transform:scale(1)}18%{transform:scale(.97)}40%{transform:scale(1.01);box-shadow:0 0 0 3px rgba(232,102,44,.35)}100%{transform:scale(1);box-shadow:0 0 0 0 rgba(232,102,44,0)}}
+.struck{animation:strike .6s cubic-bezier(.2,.7,.2,1)}
+@keyframes glow{0%{color:#F29A5C;text-shadow:0 0 10px rgba(232,102,44,.55)}100%{color:var(--fg);text-shadow:0 0 0 rgba(232,102,44,0)}}
+.heat{animation:glow 1.4s ease-out}
+@keyframes sheen{0%{background-position:-60% 0}55%,100%{background-position:160% 0}}
+.gauge i{position:relative}
+.gauge i::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 0%,rgba(255,214,170,.28) 50%,transparent 100%);background-size:40% 100%;background-repeat:no-repeat;animation:sheen 6s ease-in-out infinite}
+@keyframes lens{0%,100%{fill:#E8662C}50%{fill:#F07A3E}}
+.brand path{animation:lens 5s ease-in-out infinite}
+.sparks{position:relative;display:inline-block;width:10px;height:14px;margin-left:6px;vertical-align:-2px}
+.sparks i{position:absolute;left:4px;bottom:0;width:2px;height:2px;border-radius:50%;background:#F7B27A;opacity:0;--dx:2px;animation:spark 1.6s ease-out infinite}
+.sparks i:nth-child(2){animation-delay:.9s;--dx:-5px}.sparks i:nth-child(3){animation-delay:2.1s;--dx:4px}
+@keyframes spark{0%{opacity:0;transform:translate(0,0)}15%{opacity:.9}100%{opacity:0;transform:translate(var(--dx),-16px)}}
+.pop{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-bottom:1px dashed var(--line)}.pop:last-child{border-bottom:0}
+.pop .amt{font-family:"JetBrains Mono",ui-monospace,monospace;text-align:right}
+.chip{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:.75rem;font-weight:500;border:1px solid;white-space:nowrap}
+.chip.wait{color:var(--warn);border-color:rgba(224,176,79,.35);background:rgba(224,176,79,.08)}
+.chip.done{color:var(--flame);border-color:rgba(242,154,92,.35);background:rgba(232,102,44,.08)}
+.chip.fail{color:var(--bad);border-color:rgba(240,138,128,.4);background:rgba(240,138,128,.08)}
+.chip i{width:7px;height:7px;border-radius:50%;background:currentColor;display:inline-block}
+.chip.wait i{animation:breathe 1.6s ease-in-out infinite}
+.track{display:flex;grid-column:1/-1;margin-top:8px}
+.track div{flex:1;position:relative;padding-top:14px;font-size:.74rem;color:var(--muted)}
+.track div::before{content:"";position:absolute;top:4px;left:0;right:0;height:3px;background:var(--line)}
+.track div::after{content:"";position:absolute;top:0;left:0;width:11px;height:11px;border-radius:50%;background:var(--line)}
+.track .d{color:var(--fg)}.track .d::before,.track .d::after{background:var(--accent)}
+.track .n{color:var(--warn)}.track .n::after{background:var(--warn);animation:breathe 1.6s ease-in-out infinite}
+.sheet{position:fixed;inset:0;background:rgba(8,7,7,.72);display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
+.sheet>section{max-width:520px;width:100%;max-height:calc(100vh - 32px);overflow-y:auto;animation:rise .25s cubic-bezier(.2,.7,.2,1) both}
+.dkv{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:8px 16px;font-size:.88rem}
+.dkv span{color:var(--muted)}.dkv b{font-weight:400;font-family:"JetBrains Mono",ui-monospace,monospace;font-size:.8rem;overflow-wrap:anywhere}
+.btnlink{display:inline-flex;align-items:center;min-height:44px;padding:0 16px;border:1px solid var(--strong-line);border-radius:6px;color:var(--fg);text-decoration:none}
+#hist-rows tr{cursor:pointer}#hist-rows tr:hover td{background:rgba(232,102,44,.04)}
 .muted{color:var(--muted)}.soft{color:var(--soft)}.ok,.in{color:var(--flame)}.warn{color:var(--warn)}.bad{color:var(--bad)}
 label{display:flex;flex-direction:column;gap:6px;font-size:.85rem;color:var(--soft)}
 input,select,textarea{font:inherit;min-height:46px;padding:8px 12px;border:1px solid var(--strong-line);border-radius:6px;background:var(--bg);color:var(--fg);width:100%}
@@ -104,6 +137,16 @@ td.num,th.num{text-align:right;white-space:nowrap}
 
 <main>
   <div id="error" class="msg bad" hidden></div>
+  <div class="sheet" id="detail" hidden role="dialog" aria-modal="true" aria-labelledby="d-kind">
+    <section class="card">
+      <div class="row" style="justify-content:space-between;align-items:center"><span class="muted" id="d-kind" style="flex:0 0 auto"></span><span class="chip done" style="flex:0 0 auto"><i></i>Confirmé · définitif</span></div>
+      <div class="mono" id="d-amount" style="font-size:1.9rem;font-weight:500"></div>
+      <span class="muted" id="d-date"></span>
+      <div class="dkv" id="d-kv"></div>
+      <div class="row" style="flex-wrap:wrap"><button class="secondary" id="d-copy" style="flex:0 0 auto">Copier l’identifiant</button><a class="secondary btnlink" id="d-obs" target="_blank" rel="noopener" style="flex:0 0 auto">Voir dans l’observatoire</a><button id="d-close" style="flex:0 0 auto">Fermer</button></div>
+      <p class="muted" style="margin:0;font-size:.8rem">Une opération incluse dans un bloc est définitive dès sa validation : il n’y a pas de confirmations à attendre.</p>
+    </section>
+  </div>
 
   <!-- Création ou restauration, par étapes -->
   <section id="setup" class="card narrow" hidden>
@@ -248,6 +291,10 @@ td.num,th.num{text-align:right;white-space:nowrap}
       <div role="group" aria-label="Filtrer" style="display:flex;gap:8px;flex-wrap:wrap">
         <button class="pill" data-filter="all" aria-pressed="true">Tout</button><button class="pill" data-filter="in">Reçus</button><button class="pill" data-filter="out">Envoyés</button><button class="pill" data-filter="mint">Frappe</button><button class="pill" data-filter="reward">Récompenses</button>
       </div>
+      <section class="card" id="pending" hidden>
+        <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0;flex:0 0 auto">En attente</h2><span class="chip wait" id="pending-count" style="flex:0 0 auto"><i></i></span></div>
+        <div id="pending-list"></div>
+      </section>
       <section class="card scroll" style="padding:4px 12px"><table>
         <thead><tr><th>Date</th><th>Opération</th><th>Compte</th><th>Contrepartie</th><th>Bloc</th><th class="num">Montant</th></tr></thead>
         <tbody id="hist-rows"></tbody>
@@ -382,6 +429,8 @@ async function overview() {
   try {
     const o = await api('/overview');
     lastTotal = BigInt(o.total);
+    if ($('total').dataset.v && $('total').dataset.v !== o.total_text) { $('total').classList.remove('heat'); void $('total').offsetWidth; $('total').classList.add('heat'); }
+    $('total').dataset.v = o.total_text;
     $('total').innerHTML = esc(o.total_text) + '<small>LEYO</small>';
     $('k-accounts').textContent = o.accounts.length;
     $('acct-list').innerHTML = o.accounts.map(a => `<div class="op"><span>${esc(a.label)}<span class="sub addr">${esc(a.address)}</span></span><span class="mono">${esc(a.balance_text)}</span></div>`).join('');
@@ -470,7 +519,7 @@ function filtered() {
 function renderHistory() {
   $('hist-rows').innerHTML = filtered().map(l => {
     const d = BigInt(l.delta);
-    return `<tr><td style="white-space:nowrap" class="soft">${when(l.time_ms)}</td><td>${esc(KIND[l.kind] || l.kind)}${l.memo ? '<span class="muted" style="display:block;font-size:.8rem">' + esc(l.memo) + '</span>' : ''}</td><td>${esc(l.account)}</td><td class="addr">${esc(l.counterparty ? short(l.counterparty) : '–')}</td><td class="mono soft">${Number(l.height).toLocaleString('fr-FR')}</td><td class="num ${d > 0n ? 'in' : ''}">${d > 0n ? '+ ' : '− '}${fmt(d < 0n ? -d : d, 9)}</td></tr>`;
+    return `<tr data-i="${history.indexOf(l)}" tabindex="0"><td style="white-space:nowrap" class="soft">${when(l.time_ms)}</td><td>${esc(KIND[l.kind] || l.kind)}${l.memo ? '<span class="muted" style="display:block;font-size:.8rem">' + esc(l.memo) + '</span>' : ''}</td><td>${esc(l.account)}</td><td class="addr">${esc(l.counterparty ? short(l.counterparty) : '–')}</td><td class="mono soft">${Number(l.height).toLocaleString('fr-FR')}</td><td class="num ${d > 0n ? 'in' : ''}">${d > 0n ? '+ ' : '− '}${fmt(d < 0n ? -d : d, 9)}</td></tr>`;
   }).join('') || '<tr><td colspan="6" class="muted">Aucune opération.</td></tr>';
 }
 document.querySelectorAll('[data-filter]').forEach(b => b.onclick = () => {
@@ -487,6 +536,84 @@ $('csv-btn').onclick = () => {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'leyomi-historique.csv'; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 };
+
+// ── Détail d'une opération ───────────────────────────────────────────────
+function openDetail(l) {
+  const d = BigInt(l.delta);
+  $('d-kind').textContent = KIND[l.kind] || l.kind;
+  $('d-amount').innerHTML = `<span class="${d > 0n ? 'in' : ''}">${d > 0n ? '+' : '−'}${fmt(d < 0n ? -d : d, 9)}</span> <span class="muted" style="font-size:1rem">LEYO</span>`;
+  $('d-date').textContent = new Date(l.time_ms).toLocaleString('fr-FR', {dateStyle: 'full', timeStyle: 'medium'});
+  const rows = [['Compte', `${l.account} · ${short(l.address)}`]];
+  if (l.counterparty) rows.push([l.kind === 'reception' ? 'De' : 'Vers', l.counterparty]);
+  if (l.memo) rows.push(['Mémo', l.memo]);
+  if (BigInt(l.fee) > 0n) rows.push(['Frais', fmt(BigInt(l.fee), 9) + ' LEYO']);
+  rows.push(['Bloc', Number(l.height).toLocaleString('fr-FR')]);
+  if (l.txid) rows.push(['Transaction', l.txid]);
+  $('d-kv').innerHTML = rows.map(([k, v]) => `<span>${k}</span><b>${esc(v)}</b>`).join('');
+  $('d-copy').hidden = !l.txid;
+  $('d-copy').onclick = () => navigator.clipboard.writeText(l.txid).then(() => { $('d-copy').textContent = 'Copié'; setTimeout(() => $('d-copy').textContent = 'Copier l’identifiant', 1500); }).catch(() => {});
+  const node = state && state.node ? state.node : '';
+  $('d-obs').hidden = !node;
+  $('d-obs').href = node ? `http://${node}/#bloc-${l.height}` : '#';
+  $('detail').hidden = false; $('d-close').focus();
+}
+$('hist-rows').onclick = (e) => { const tr = e.target.closest('tr[data-i]'); if (tr) openDetail(history[Number(tr.dataset.i)]); };
+$('hist-rows').onkeydown = (e) => { if (e.key === 'Enter') { const tr = e.target.closest('tr[data-i]'); if (tr) openDetail(history[Number(tr.dataset.i)]); } };
+$('d-close').onclick = () => { $('detail').hidden = true; };
+$('detail').onclick = (e) => { if (e.target === $('detail')) $('detail').hidden = true; };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('detail').hidden = true; });
+
+// ── Opérations en attente ────────────────────────────────────────────────
+// Gardées dans ce navigateur seulement ; l'état vient du nœud.
+let pending = [];
+try { pending = JSON.parse(localStorage.getItem('leyomi-pending') || '[]'); } catch (e) { pending = []; }
+function savePending() { try { localStorage.setItem('leyomi-pending', JSON.stringify(pending)); } catch (e) { /* stockage indisponible */ } }
+function renderPending() {
+  const live = pending.filter(p => !(p.status === 'confirmed' && Date.now() - p.doneAt > 60000));
+  if (live.length !== pending.length) { pending = live; savePending(); }
+  $('pending').hidden = pending.length === 0;
+  const waiting = pending.filter(p => p.status === 'pending' || p.status === 'sent').length;
+  $('pending-count').innerHTML = `<i></i>${waiting} en cours`;
+  $('pending-count').hidden = waiting === 0;
+  $('pending-list').innerHTML = pending.map((p, i) => {
+    const amount = `<span class="amt">−${esc(p.amount)}</span>`;
+    const head = `<div><b style="font-weight:500">Envoi à ${esc(short(p.to))}</b>${p.memo ? ' <span class="muted">« ' + esc(p.memo) + ' »</span>' : ''}<br>`;
+    if (p.status === 'failed') return `<div class="pop">${head}<span class="bad" style="font-size:.85rem">${esc(p.error)}</span></div>${amount}<div class="row" style="grid-column:1/-1;margin-top:8px;flex-wrap:wrap"><button data-retry="${i}" style="flex:0 0 auto">Réessayer</button><button class="secondary" data-drop="${i}" style="flex:0 0 auto">Retirer</button></div></div>`;
+    if (p.status === 'confirmed') return `<div class="pop">${head}<span class="chip done"><i></i>Confirmé au bloc ${Number(p.height).toLocaleString('fr-FR')}</span></div>${amount}</div>`;
+    const lost = p.status === 'unknown';
+    const st = [['Signé', 'd'], ['Reçu par le nœud', p.status === 'pending' || lost ? 'd' : 'n'], ['Bloc en cours', p.status === 'pending' ? 'n' : ''], ['Confirmé', '']];
+    return `<div class="pop">${head}<span class="muted" style="font-size:.85rem">${lost ? 'Le nœud ne la connaît plus : elle a pu être écartée.' : 'Signé ' + ago(p.t)}</span></div>${amount}`
+      + `<div class="track">${st.map(([k, c]) => `<div class="${c}">${k}</div>`).join('')}</div>`
+      + (lost ? `<div class="row" style="grid-column:1/-1;margin-top:8px"><button class="secondary" data-drop="${i}" style="flex:0 0 auto">Retirer</button></div>` : '') + '</div>';
+  }).join('');
+}
+function ago(t) { const s = Math.round((Date.now() - t) / 1000); return s < 60 ? `il y a ${s} s` : `il y a ${Math.round(s / 60)} min`; }
+$('pending-list').onclick = async (e) => {
+  const drop = e.target.dataset.drop, retry = e.target.dataset.retry;
+  if (drop !== undefined) { pending.splice(Number(drop), 1); savePending(); renderPending(); }
+  if (retry !== undefined) {
+    const p = pending[Number(retry)];
+    try { const r = await api('/send', p.body); Object.assign(p, {id: r.id, status: 'sent', t: Date.now(), error: null}); }
+    catch (err) { p.error = String(err.message || err); }
+    savePending(); renderPending();
+  }
+};
+async function pollPending() {
+  let changed = false;
+  for (const p of pending) {
+    if (p.status !== 'sent' && p.status !== 'pending' && p.status !== 'unknown') continue;
+    try {
+      const r = await api('/tx/' + p.id);
+      if (r.status === 'confirmed') { Object.assign(p, {status: 'confirmed', height: r.height, doneAt: Date.now()}); changed = true; }
+      else if (r.status === 'pending' && p.status !== 'pending') { p.status = 'pending'; }
+      else if (r.status === 'unknown' && Date.now() - p.t > 60000) { p.status = 'unknown'; }
+    } catch (e) { /* nœud injoignable : on réessaie */ }
+  }
+  savePending(); renderPending();
+  if (changed) { overview(); loadHistory(); }
+}
+setInterval(pollPending, 3000);
+renderPending();
 
 // ── Création et restauration ─────────────────────────────────────────────
 const STEPS = {choice: 0, words: 1, verify: 2, restore: 1, password: 3};
@@ -571,8 +698,12 @@ $('send-edit').onclick = resetSend;
 $('send-btn').onclick = async () => {
   $('send-btn').disabled = true;
   try {
-    const r = await api('/send', sendBody());
-    $('send-preview').innerHTML = `<span class="ok">Envoi soumis.</span> Il sera inclus dans un des prochains blocs, puis définitif.<br><span class="addr mono">${esc(r.id)}</span>`;
+    const body = sendBody();
+    const r = await api('/send', body);
+    pending.unshift({id: r.id, body, to: body.to, amount: body.amount, memo: body.memo, t: Date.now(), status: 'sent'});
+    savePending(); renderPending();
+    $('send-btn').classList.remove('struck'); void $('send-btn').offsetWidth; $('send-btn').classList.add('struck');
+    $('send-preview').innerHTML = `<span class="ok">Envoi soumis.</span> Suivez-le dans Historique, rubrique En attente.<br><span class="addr mono">${esc(r.id)}</span>`;
     $('send-confirm').hidden = true; $('preview-btn').hidden = false; sendStep(3);
     $('send-amount').value = ''; $('send-memo').value = '';
     setTimeout(() => { overview(); loadHistory(); }, 15000);
@@ -607,8 +738,8 @@ async function minerStatus() {
     for (const [g, l] of [['mine-gauge', 'mine-gauge-label'], ['home-gauge', 'home-gauge-label']]) {
       $(g).style.width = heat + '%'; $(l).setAttribute('aria-label', 'Intensité de la frappe : ' + heat + ' %');
     }
-    const badge = m.running ? '<span class="in">en cours</span>' : 'arrêtée';
-    $('mine-badge').innerHTML = badge; $('home-mine-badge').innerHTML = badge;
+    const badge = m.running ? '<span class="in">en cours<span class="sparks" aria-hidden="true"><i></i><i></i><i></i></span></span>' : 'arrêtée';
+    for (const id of ['mine-badge', 'home-mine-badge']) if ($(id).dataset.v !== String(m.running)) { $(id).dataset.v = String(m.running); $(id).innerHTML = badge; }
     $('home-rate').textContent = m.running ? m.hashes_per_second.toFixed(1) : '–';
     $('home-accepted').textContent = m.accepted;
     $('mine-status').innerHTML = !m.running && !m.found ? '<span class="muted">Frappe arrêtée.</span>' :

@@ -7,6 +7,7 @@
 //! Les montants sont des chaînes (en unités) : un entier de plus de 2⁵³ perd
 //! sa précision en JavaScript.
 
+use crate::mempool::AddError;
 use crate::network::NetMessage;
 use crate::node::{SharedRef, lock};
 use axum::extract::{Path, Query, State};
@@ -15,8 +16,8 @@ use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use leyomi_core::{
-    Address, MAX_SUPPLY, MELT_PERCENT, MINT_PHASE_MS, MINT_PHASE_TOTAL, MintShare,
-    SignedTransaction, decode,
+    Address, CommitCertificate, MAX_SUPPLY, MELT_PERCENT, MINT_PHASE_MS, MINT_PHASE_TOTAL,
+    MintShare, SignedTransaction, TxBody, decode,
 };
 use leyomi_keystore::encoding::{hash_to_hex, key_to_hex};
 use leyomi_state::ValidatorStatus;
@@ -40,6 +41,7 @@ pub fn router(shared: SharedRef) -> Router {
         .route("/validators", get(validators))
         .route("/mint/work", get(mint_work))
         .route("/transactions", post(submit_tx))
+        .route("/transactions/{id}", get(tx_status))
         .route("/shares", post(submit_shares))
         .with_state(shared)
 }
@@ -187,6 +189,86 @@ async fn account(State(shared): State<SharedRef>, Path(address): Path<String>) -
     .into_response()
 }
 
+/// Nom du validateur d'indice `index` dans l'ensemble de la hauteur `h`.
+fn validator_name(st: &leyomi_state::State, h: u64, index: u16) -> Option<String> {
+    let staking = st.staking();
+    staking
+        .set_at(h)
+        .key(index)
+        .and_then(|k| staking.operator_of(k))
+        .and_then(|o| staking.validator(&o))
+        .map(|v| v.info.name.clone())
+}
+
+fn signer_names(st: &leyomi_state::State, h: u64, c: Option<&CommitCertificate>) -> Vec<String> {
+    c.map(|c| {
+        c.signatures
+            .iter()
+            .map(|(i, _)| validator_name(st, h, *i).unwrap_or_else(|| format!("#{i}")))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Montant et destinataire lisibles d'une transaction.
+fn tx_summary(t: &SignedTransaction) -> Value {
+    let (kind, to, amount): (&str, Option<String>, Option<u64>) = match &t.tx.body {
+        TxBody::Transfer { to, amount, .. } => ("envoi", Some(to.to_string()), Some(*amount)),
+        TxBody::BatchTransfer { payments } => (
+            "envoi groupé",
+            None,
+            Some(
+                payments
+                    .iter()
+                    .fold(0u64, |a, p| a.saturating_add(p.amount)),
+            ),
+        ),
+        TxBody::Delegate { amount, .. } => ("délégation", None, Some(*amount)),
+        TxBody::Undelegate { amount, .. } => ("retrait de délégation", None, Some(*amount)),
+        TxBody::ConfigureMultisig { .. } => ("multisignature", None, None),
+        _ => ("validateur", None, None),
+    };
+    let recipients = match &t.tx.body {
+        TxBody::BatchTransfer { payments } => payments.len(),
+        _ => usize::from(to.is_some()),
+    };
+    json!({
+        "id": hash_to_hex(&t.id()),
+        "kind": kind,
+        "sender": t.tx.sender.to_string(),
+        "to": to,
+        "recipients": recipients,
+        "amount": amount.map(|a| a.to_string()),
+        "nonce": t.tx.nonce,
+        "fee": t.tx.fee.to_string(),
+    })
+}
+
+/// État d'une transaction : en attente, validée (avec sa hauteur) ou
+/// inconnue de ce nœud.
+async fn tx_status(State(shared): State<SharedRef>, Path(id): Path<String>) -> Response {
+    let Some(id) = hex_decode(&id)
+        .ok()
+        .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
+    else {
+        return error(StatusCode::BAD_REQUEST, "identifiant invalide");
+    };
+    let s = lock(&shared);
+    if s.mempool.contains(&id) {
+        return Json(json!({ "status": "pending" })).into_response();
+    }
+    match s.chain.store().tx_height(&id) {
+        Ok(Some(h)) => Json(json!({
+            "status": "confirmed",
+            "height": h,
+            "depth": s.chain.height().saturating_sub(h),
+        }))
+        .into_response(),
+        Ok(None) => Json(json!({ "status": "unknown" })).into_response(),
+        Err(e) => error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()),
+    }
+}
+
 #[derive(serde::Deserialize)]
 struct RecentQuery {
     count: Option<u64>,
@@ -206,13 +288,8 @@ async fn recent_blocks(State(shared): State<SharedRef>, Query(q): Query<RecentQu
         };
         let commit = s.chain.store().commit(h).ok().flatten();
         let hd = &block.header;
-        let proposer = st
-            .staking()
-            .set_at(h)
-            .key(hd.proposer)
-            .and_then(|k| st.staking().operator_of(k))
-            .and_then(|o| st.staking().validator(&o))
-            .map(|v| v.info.name.clone());
+        let proposer = validator_name(st, h, hd.proposer);
+        let signers = signer_names(st, h, commit.as_ref());
         let fees: u64 = block
             .txs
             .iter()
@@ -229,6 +306,7 @@ async fn recent_blocks(State(shared): State<SharedRef>, Query(q): Query<RecentQu
             "presence": block.presence.len(),
             "bytes": block.encoded_len(),
             "proposer": proposer,
+            "signers": signers,
         }));
         h = h.saturating_sub(1);
     }
@@ -258,15 +336,15 @@ async fn block(State(shared): State<SharedRef>, Path(height): Path<String>) -> R
         "prev_hash": hash_to_hex(&hd.prev_hash),
         "timestamp_ms": hd.timestamp,
         "proposer": hd.proposer,
+        "proposer_name": validator_name(s.chain.state(), h, hd.proposer),
+        "signers": signer_names(s.chain.state(), h, commit.as_ref()),
+        "fees": block.txs.iter().fold(0u64, |a, t| a.saturating_add(t.tx.fee)).to_string(),
+        "bytes": block.encoded_len(),
+        "tip": s.chain.height(),
         "state_root": hash_to_hex(&hd.state_root),
         "round": commit.as_ref().map(|c| c.round),
         "signatures": commit.as_ref().map(|c| c.signatures.len()),
-        "transactions": block.txs.iter().map(|t| json!({
-            "id": hash_to_hex(&t.id()),
-            "sender": t.tx.sender.to_string(),
-            "nonce": t.tx.nonce,
-            "fee": t.tx.fee.to_string(),
-        })).collect::<Vec<_>>(),
+        "transactions": block.txs.iter().map(tx_summary).collect::<Vec<_>>(),
         "mint_shares": block.mint_shares.len(),
     }))
     .into_response()
@@ -380,8 +458,32 @@ async fn submit_tx(State(shared): State<SharedRef>, Json(body): Json<Hex>) -> Re
             s.broadcast(NetMessage::Txs(vec![tx]));
             Json(json!({ "id": hash_to_hex(&id) })).into_response()
         }
+        Err(AddError::FeeTooLow { required, offered }) => (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            Json(json!({
+                "error": format!(
+                    "frais trop bas : il faut au moins {} LEYO, {} LEYO proposés",
+                    coins_text(required),
+                    coins_text(offered)
+                ),
+                "code": "fee_too_low",
+                "required_fee": required.to_string(),
+            })),
+        )
+            .into_response(),
         Err(e) => error(StatusCode::UNPROCESSABLE_ENTITY, e.to_string()),
     }
+}
+
+/// Montant en pièces, virgule décimale, sans zéros inutiles.
+fn coins_text(units: u64) -> String {
+    let int = units.checked_div(leyomi_core::UNITS_PER_COIN).unwrap_or(0);
+    let frac = units.checked_rem(leyomi_core::UNITS_PER_COIN).unwrap_or(0);
+    if frac == 0 {
+        return int.to_string();
+    }
+    let f = format!("{frac:09}");
+    format!("{int},{}", f.trim_end_matches('0'))
 }
 
 async fn submit_shares(State(shared): State<SharedRef>, Json(body): Json<Hex>) -> Response {

@@ -40,6 +40,11 @@ pub enum AddError {
     Full,
     Invalid(String),
     Duplicate,
+    /// Frais sous le minimum courant (unités).
+    FeeTooLow {
+        required: u64,
+        offered: u64,
+    },
 }
 
 impl std::fmt::Display for AddError {
@@ -48,6 +53,10 @@ impl std::fmt::Display for AddError {
             AddError::Full => write!(f, "file d'attente pleine"),
             AddError::Invalid(e) => write!(f, "{e}"),
             AddError::Duplicate => write!(f, "déjà en attente"),
+            AddError::FeeTooLow { required, offered } => write!(
+                f,
+                "frais trop bas : {required} unités requises, {offered} offertes"
+            ),
         }
     }
 }
@@ -64,6 +73,11 @@ pub fn seed_for(state: &State, height: u64, parent_hash: &Hash) -> Option<Hash> 
 impl Mempool {
     pub fn len(&self) -> usize {
         self.count
+    }
+
+    /// La transaction `id` est-elle en attente ?
+    pub fn contains(&self, id: &Hash) -> bool {
+        self.txs.values().any(|q| q.values().any(|t| &t.id() == id))
     }
 
     pub fn is_empty(&self) -> bool {
@@ -99,7 +113,12 @@ impl Mempool {
             let mut probe = state.clone();
             probe
                 .apply_tx(&tx, &Address::from_bytes([0; 20]))
-                .map_err(|e| AddError::Invalid(e.to_string()))?;
+                .map_err(|e| match e {
+                    leyomi_state::TxError::FeeTooLow { required, offered } => {
+                        AddError::FeeTooLow { required, offered }
+                    }
+                    e => AddError::Invalid(e.to_string()),
+                })?;
         }
         queue.insert(tx.tx.nonce, tx);
         self.count = self.count.saturating_add(1);
