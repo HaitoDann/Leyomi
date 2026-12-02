@@ -116,7 +116,7 @@ th{color:var(--muted);font-weight:600;font-size:.85rem}
 
     <section data-panel="mine" class="card" style="margin-top:12px" hidden>
       <h2>Frapper des pièces</h2>
-      <p class="muted">Votre ordinateur calcule des parts RandomX. Toutes les 10 minutes, les pièces frappées sont partagées entre les parts valides. Cela utilise le processeur : laissez au moins un cœur libre.</p>
+      <p class="muted">Votre ordinateur calcule des parts RandomX. Tous les 50 blocs (environ 10 minutes sur le réseau principal), les pièces frappées sont partagées entre les parts incluses dans les blocs, au prorata. Cela utilise le processeur : laissez au moins un cœur libre.</p>
       <div class="row">
         <label>Compte qui reçoit<select id="mine-account"></select></label>
         <label>Cœurs utilisés<input id="mine-threads" type="number" min="1" max="64"></label>
@@ -276,7 +276,11 @@ async function minerStatus() {
   try {
     const m = await api('/miner');
     $('mine-status').innerHTML = m.running
-      ? `<span class="ok">En cours</span> sur ${m.threads} cœur(s) · ${m.hashes_per_second.toFixed(1)} calculs/s · difficulté ${m.difficulty ?? '…'} · ${m.found} part(s) trouvée(s), ${m.accepted} acceptée(s)` +
+      ? `<span class="ok">En cours</span> sur ${m.threads} cœur(s) · ${m.hashes_per_second.toFixed(1)} calculs/s · difficulté ${m.difficulty ?? '…'}` +
+        `<br>${m.found} part(s) trouvée(s) : ${m.accepted} acceptée(s) par le nœud` +
+        (m.rejected ? `, ${m.rejected} refusée(s)` : '') +
+        (m.dropped ? `, ${m.dropped} écartée(s) avant l’envoi <span class="muted">(votre machine trouve plus de parts que le nœud ne peut en vérifier : 100 par envoi au plus ; sur le réseau principal, la difficulté s’ajuste pour l’éviter)</span>` : '') +
+        (m.last_rejection ? `<br><span class="muted">Dernier refus : ${esc(m.last_rejection)}</span>` : '') +
         (m.last_error ? `<br><span class="warn">${esc(m.last_error)}</span>` : '')
       : 'Arrêté.';
   } catch (e) { /* page verrouillée */ }
