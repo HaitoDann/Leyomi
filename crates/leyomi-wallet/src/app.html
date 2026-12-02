@@ -118,17 +118,17 @@ th{color:var(--muted);font-weight:600;font-size:.85rem}
     </section>
 
     <section data-panel="mine" class="card" style="margin-top:12px" hidden>
-      <h2>Le foyer</h2>
+      <h2>Frappe</h2>
       <p class="muted">Votre ordinateur calcule des parts RandomX. Tous les 50 blocs (environ 10 minutes sur le réseau principal), les LEYO frappés sont partagés entre les parts incluses dans les blocs, au prorata. Cela utilise le processeur : laissez au moins un cœur libre.</p>
       <div class="row">
         <label>Compte qui reçoit<select id="mine-account"></select></label>
         <label>Cœurs utilisés<input id="mine-threads" type="number" min="1" max="64"></label>
       </div>
       <div class="row">
-        <button id="mine-start">Allumer le foyer</button>
-        <button id="mine-stop" class="secondary">Éteindre</button>
+        <button id="mine-start">Démarrer la frappe</button>
+        <button id="mine-stop" class="secondary">Arrêter</button>
       </div>
-      <div id="mine-status" class="msg">Foyer éteint.</div>
+      <div id="mine-status" class="msg">Frappe arrêtée.</div>
     </section>
 
     <section data-panel="delegate" class="card" style="margin-top:12px" hidden>
@@ -279,13 +279,13 @@ async function minerStatus() {
   try {
     const m = await api('/miner');
     $('mine-status').innerHTML = m.running
-      ? `<span class="ok">En chauffe</span> sur ${m.threads} cœur(s) · ${m.hashes_per_second.toFixed(1)} calculs/s · difficulté ${m.difficulty ?? '…'}` +
+      ? `<span class="ok">En cours</span> sur ${m.threads} cœur(s) · ${m.hashes_per_second.toFixed(1)} calculs/s · difficulté ${m.difficulty ?? '…'}` +
         `<br>${m.found} part(s) trouvée(s) : ${m.accepted} acceptée(s) par le nœud` +
         (m.rejected ? `, ${m.rejected} refusée(s)` : '') +
         (m.dropped ? `, ${m.dropped} écartée(s) avant l’envoi <span class="muted">(votre machine trouve plus de parts que le nœud ne peut en vérifier : 100 par envoi au plus ; sur le réseau principal, la difficulté s’ajuste pour l’éviter)</span>` : '') +
         (m.last_rejection ? `<br><span class="muted">Dernier refus : ${esc(m.last_rejection)}</span>` : '') +
         (m.last_error ? `<br><span class="warn">${esc(m.last_error)}</span>` : '')
-      : 'Foyer éteint.';
+      : 'Frappe arrêtée.';
   } catch (e) { /* page verrouillée */ }
 }
 $('mine-start').onclick = async () => {
