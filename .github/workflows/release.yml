@@ -1,6 +1,6 @@
 name: Release
 
-# Publie les binaires de uturoa-node quand une version est créée :
+# Publie les binaires de leyomi-node quand une version est créée :
 #   GitHub → Releases → Draft a new release → tag vX.Y.Z sur main → Publish.
 on:
   release:
@@ -22,27 +22,27 @@ jobs:
         include:
           - os: ubuntu-latest
             name: linux-x86_64
-            exe: uturoa-node
-            wallet: uturoa-wallet
+            exe: leyomi-node
+            wallet: leyomi-wallet
           - os: windows-latest
             name: windows-x86_64
-            exe: uturoa-node.exe
-            wallet: uturoa-wallet.exe
+            exe: leyomi-node.exe
+            wallet: leyomi-wallet.exe
           - os: macos-latest
             name: macos-arm64
-            exe: uturoa-node
-            wallet: uturoa-wallet
+            exe: leyomi-node
+            wallet: leyomi-wallet
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo build --release --locked -p uturoa-node -p uturoa-wallet
+      - run: cargo build --release --locked -p leyomi-node -p leyomi-wallet
       - name: Archive
         shell: bash
         run: |
           version="${GITHUB_REF_NAME:-dev}"
-          dir="uturoa-${version}-${{ matrix.name }}"
+          dir="leyomi-${version}-${{ matrix.name }}"
           mkdir "$dir"
           cp "target/release/${{ matrix.exe }}" "target/release/${{ matrix.wallet }}" "$dir/"
           cp README.md LICENSE docs/TESTNET-LOCAL.md "$dir/"

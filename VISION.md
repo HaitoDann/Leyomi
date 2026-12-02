@@ -4,8 +4,7 @@
 > ensuite, simple à utiliser, et capable d'être le moyen de paiement
 > d'autres projets.
 
-`Uturoa` est un nom de code ; le nom définitif sera choisi avant le réseau
-principal.
+Leyomi (anciennement Uturoa, nom de code) ; son unité est le **LEYO**.
 
 ## En une phrase
 
