@@ -33,7 +33,7 @@ les validateurs avec `ssh root@192.168.1.X`.
 
 ## 1. Publier la version
 
-Sur GitHub : *Releases*, *Draft a new release*, tag `v0.1.0` sur `main`,
+Sur GitHub : *Releases*, *Draft a new release*, tag `v0.2.0` sur `main`,
 *Publish release*. Attendre que le workflow *Release* ait joint les binaires
 (onglet *Actions*, une dizaine de minutes).
 
@@ -41,11 +41,11 @@ Sur GitHub : *Releases*, *Draft a new release*, tag `v0.1.0` sur `main`,
 
 ```bash
 mkdir -p ~/leyomi && cd ~/leyomi
-wget https://github.com/HaitoDann/Leyomi/releases/download/v0.1.0/leyomi-v0.1.0-linux-x86_64.tar.gz
-wget https://github.com/HaitoDann/Leyomi/releases/download/v0.1.0/leyomi-v0.1.0-linux-x86_64.tar.gz.sha256
-sha256sum -c leyomi-v0.1.0-linux-x86_64.tar.gz.sha256
-tar xzf leyomi-v0.1.0-linux-x86_64.tar.gz
-cp leyomi-v0.1.0-linux-x86_64/leyomi-node .
+wget https://github.com/HaitoDann/Leyomi/releases/download/v0.2.0/leyomi-v0.2.0-linux-x86_64.tar.gz
+wget https://github.com/HaitoDann/Leyomi/releases/download/v0.2.0/leyomi-v0.2.0-linux-x86_64.tar.gz.sha256
+sha256sum -c leyomi-v0.2.0-linux-x86_64.tar.gz.sha256
+tar xzf leyomi-v0.2.0-linux-x86_64.tar.gz
+cp leyomi-v0.2.0-linux-x86_64/leyomi-node .
 ```
 
 Choisir le mot de passe des clés des validateurs, puis créer le testnet :
@@ -171,7 +171,7 @@ L'explorateur est alors sur le domaine habituel :
 
 ## 7. Miner et envoyer depuis ton PC Windows
 
-1. Télécharger `leyomi-v0.1.0-windows-x86_64.zip` depuis la release et
+1. Télécharger `leyomi-v0.2.0-windows-x86_64.zip` depuis la release et
    l'extraire.
 2. Lancer `leyomi-wallet.exe` (double-clic). Créer le portefeuille et noter
    les 12 mots.

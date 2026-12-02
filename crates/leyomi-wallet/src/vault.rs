@@ -25,6 +25,28 @@ pub struct Vault {
     pub node: String,
     pub phrase: Sealed,
     pub accounts: Vec<AccountEntry>,
+    /// Carnet d'adresses.
+    #[serde(default)]
+    pub contacts: Vec<Contact>,
+    /// Nœuds de secours, essayés dans l'ordre si le principal est en retard
+    /// ou injoignable.
+    #[serde(default)]
+    pub backup_nodes: Vec<String>,
+    /// Basculer seul vers un nœud de secours.
+    #[serde(default)]
+    pub auto_failover: bool,
+    /// La phrase a-t-elle été vérifiée (trois mots redemandés) ?
+    #[serde(default)]
+    pub phrase_verified: bool,
+    /// Verrouillage automatique, en minutes (0 : jamais ; absent : 15).
+    #[serde(default)]
+    pub lock_minutes: Option<u32>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Contact {
+    pub name: String,
+    pub address: String,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -78,6 +100,11 @@ impl Vault {
             accounts: vec![AccountEntry {
                 label: "Compte principal".into(),
             }],
+            contacts: Vec::new(),
+            backup_nodes: Vec::new(),
+            auto_failover: false,
+            phrase_verified: false,
+            lock_minutes: None,
         })
     }
 
@@ -116,6 +143,17 @@ impl Vault {
         seed_of(&phrase)
     }
 
+    /// Change le mot de passe : la phrase est déchiffrée puis scellée à
+    /// nouveau. La phrase, donc les comptes, ne changent pas.
+    pub fn change_password(&mut self, old: &str, new: &str, kdf: Kdf) -> Result<()> {
+        if new.chars().count() < 8 {
+            bail!("le mot de passe doit faire au moins 8 caractères");
+        }
+        let phrase = self.reveal(old)?;
+        self.phrase = Sealed::seal(phrase.as_bytes(), new, kdf)?;
+        Ok(())
+    }
+
     /// La phrase en clair, pour la noter à nouveau.
     pub fn reveal(&self, password: &str) -> Result<String> {
         let bytes = self
@@ -136,6 +174,31 @@ mod tests {
         t_cost: 1,
         p_cost: 1,
     };
+
+    #[test]
+    fn change_password_keeps_phrase_and_old_files_load() {
+        let phrase = new_phrase().unwrap();
+        let mut v = Vault::create(&phrase, "ancien-mdp", FAST).unwrap();
+        assert!(v.change_password("faux-mdp", "nouveau-mdp", FAST).is_err());
+        assert!(v.change_password("ancien-mdp", "court", FAST).is_err());
+        v.change_password("ancien-mdp", "nouveau-mdp", FAST)
+            .unwrap();
+        assert!(v.unlock("ancien-mdp").is_err());
+        assert_eq!(v.reveal("nouveau-mdp").unwrap(), phrase);
+        // Un fichier de la version 0.1 (sans carnet ni réglages) se lit encore.
+        let mut json = serde_json::to_value(&v).unwrap();
+        for k in [
+            "contacts",
+            "backup_nodes",
+            "auto_failover",
+            "phrase_verified",
+            "lock_minutes",
+        ] {
+            json.as_object_mut().unwrap().remove(k);
+        }
+        let old: Vault = serde_json::from_value(json).unwrap();
+        assert!(old.contacts.is_empty() && !old.phrase_verified && old.lock_minutes.is_none());
+    }
 
     #[test]
     fn phrase_and_derivation_are_deterministic() {

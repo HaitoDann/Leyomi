@@ -145,6 +145,12 @@ pub fn router_with_kdf(dir: PathBuf, token: String, kdf: Kdf) -> Router {
         .route("/reveal", post(reveal))
         .route("/accounts", post(add_account))
         .route("/node", post(set_node))
+        .route("/settings", get(settings).post(save_settings))
+        .route("/contacts", post(add_contact))
+        .route("/contacts/delete", post(delete_contact))
+        .route("/password", post(change_password))
+        .route("/verify", post(verify_phrase))
+        .route("/nodes", get(nodes_health))
         .route("/overview", get(overview))
         .route("/history", get(history))
         .route("/qr", post(qr))
@@ -178,7 +184,12 @@ async fn guard(State(s): State<Shared>, headers: HeaderMap, req: Request, next: 
         if token != st.token {
             return fail(StatusCode::FORBIDDEN, "jeton absent ou invalide").into_response();
         }
-        if st.seed.is_some() && st.last_activity.elapsed() > LOCK_AFTER {
+        let lock_after = match st.vault.as_ref().and_then(|v| v.lock_minutes) {
+            Some(0) => None,
+            Some(m) => Some(Duration::from_secs(u64::from(m).saturating_mul(60))),
+            None => Some(LOCK_AFTER),
+        };
+        if st.seed.is_some() && lock_after.is_some_and(|d| st.last_activity.elapsed() > d) {
             st.seed = None;
         }
         st.last_activity = Instant::now();
@@ -206,6 +217,9 @@ async fn phrase() -> ApiResult {
 struct CreateReq {
     phrase: String,
     password: String,
+    /// Phrase nouvelle dont l'utilisateur a recopié trois mots.
+    #[serde(default)]
+    verified: bool,
 }
 
 async fn create(State(s): State<Shared>, Json(r): Json<CreateReq>) -> ApiResult {
@@ -213,7 +227,8 @@ async fn create(State(s): State<Shared>, Json(r): Json<CreateReq>) -> ApiResult 
     if st.vault.is_some() {
         return Err(bad("un portefeuille existe déjà dans ce dossier"));
     }
-    let v = Vault::create(&r.phrase, &r.password, st.kdf).map_err(bad)?;
+    let mut v = Vault::create(&r.phrase, &r.password, st.kdf).map_err(bad)?;
+    v.phrase_verified = r.verified;
     v.save(&st.dir).map_err(bad)?;
     st.seed = Some(v.unlock(&r.password).map_err(bad)?);
     st.vault = Some(v);
@@ -251,6 +266,207 @@ async fn reveal(State(s): State<Shared>, Json(r): Json<PasswordReq>) -> ApiResul
         .reveal(&r.password)
         .map_err(|e| fail(StatusCode::UNAUTHORIZED, e))?;
     Ok(Json(json!({ "phrase": phrase })))
+}
+
+fn settings_json(v: &Vault) -> Value {
+    json!({
+        "node": v.node,
+        "backup_nodes": v.backup_nodes,
+        "auto_failover": v.auto_failover,
+        "phrase_verified": v.phrase_verified,
+        "lock_minutes": v.lock_minutes.unwrap_or(15),
+        "contacts": v.contacts,
+    })
+}
+
+async fn settings(State(s): State<Shared>) -> ApiResult {
+    let st = lock(&s);
+    let v = st.vault.as_ref().ok_or_else(|| bad("aucun portefeuille"))?;
+    Ok(Json(settings_json(v)))
+}
+
+fn clean_node(node: &str) -> String {
+    node.trim()
+        .trim_start_matches("http://")
+        .trim_end_matches('/')
+        .to_owned()
+}
+
+#[derive(Deserialize)]
+struct SettingsReq {
+    lock_minutes: Option<u32>,
+    auto_failover: Option<bool>,
+    backup_nodes: Option<Vec<String>>,
+}
+
+async fn save_settings(State(s): State<Shared>, Json(r): Json<SettingsReq>) -> ApiResult {
+    let mut st = lock(&s);
+    if st.seed.is_none() {
+        return Err(bad("portefeuille verrouillé"));
+    }
+    let dir = st.dir.clone();
+    let v = st.vault.as_mut().ok_or_else(|| bad("aucun portefeuille"))?;
+    if let Some(m) = r.lock_minutes {
+        v.lock_minutes = Some(m.min(24 * 60));
+    }
+    if let Some(a) = r.auto_failover {
+        v.auto_failover = a;
+    }
+    if let Some(list) = r.backup_nodes {
+        let mut out: Vec<String> = Vec::new();
+        for n in list.iter().map(|n| clean_node(n)) {
+            if !n.is_empty() && n != v.node && !out.contains(&n) && out.len() < 8 {
+                out.push(n);
+            }
+        }
+        v.backup_nodes = out;
+    }
+    v.save(&dir).map_err(bad)?;
+    Ok(Json(settings_json(v)))
+}
+
+#[derive(Deserialize)]
+struct ContactReq {
+    name: String,
+    address: String,
+}
+
+async fn add_contact(State(s): State<Shared>, Json(r): Json<ContactReq>) -> ApiResult {
+    let mut st = lock(&s);
+    if st.seed.is_none() {
+        return Err(bad("portefeuille verrouillé"));
+    }
+    let address: Address = r
+        .address
+        .trim()
+        .parse()
+        .map_err(|e| bad(format!("adresse invalide : {e}")))?;
+    let name = r.name.trim().chars().take(40).collect::<String>();
+    if name.is_empty() {
+        return Err(bad("nom vide"));
+    }
+    let dir = st.dir.clone();
+    let v = st.vault.as_mut().ok_or_else(|| bad("aucun portefeuille"))?;
+    let address = address.to_string();
+    v.contacts.retain(|c| c.address != address);
+    v.contacts.push(vault::Contact { name, address });
+    v.contacts.sort_by_key(|c| c.name.to_lowercase());
+    v.save(&dir).map_err(bad)?;
+    Ok(Json(settings_json(v)))
+}
+
+#[derive(Deserialize)]
+struct AddressReq {
+    address: String,
+}
+
+async fn delete_contact(State(s): State<Shared>, Json(r): Json<AddressReq>) -> ApiResult {
+    let mut st = lock(&s);
+    if st.seed.is_none() {
+        return Err(bad("portefeuille verrouillé"));
+    }
+    let dir = st.dir.clone();
+    let v = st.vault.as_mut().ok_or_else(|| bad("aucun portefeuille"))?;
+    v.contacts.retain(|c| c.address != r.address.trim());
+    v.save(&dir).map_err(bad)?;
+    Ok(Json(settings_json(v)))
+}
+
+#[derive(Deserialize)]
+struct ChangePasswordReq {
+    old: String,
+    new: String,
+}
+
+async fn change_password(State(s): State<Shared>, Json(r): Json<ChangePasswordReq>) -> ApiResult {
+    let mut st = lock(&s);
+    let dir = st.dir.clone();
+    let kdf = st.kdf;
+    let v = st.vault.as_mut().ok_or_else(|| bad("aucun portefeuille"))?;
+    let mut next = v.clone();
+    next.change_password(&r.old, &r.new, kdf)
+        .map_err(|e| fail(StatusCode::UNAUTHORIZED, e))?;
+    next.save(&dir).map_err(bad)?;
+    *v = next;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct VerifyReq {
+    password: String,
+    /// `(rang du mot à partir de 0, mot saisi)`.
+    words: Vec<(usize, String)>,
+}
+
+/// Vérifie trois mots de la phrase et le note dans le portefeuille.
+async fn verify_phrase(State(s): State<Shared>, Json(r): Json<VerifyReq>) -> ApiResult {
+    let mut st = lock(&s);
+    let dir = st.dir.clone();
+    let v = st.vault.as_mut().ok_or_else(|| bad("aucun portefeuille"))?;
+    let phrase = v
+        .reveal(&r.password)
+        .map_err(|e| fail(StatusCode::UNAUTHORIZED, e))?;
+    let words: Vec<&str> = phrase.split_whitespace().collect();
+    if r.words.len() < 3 {
+        return Err(bad("il faut trois mots"));
+    }
+    let ok = r.words.iter().all(|(i, w)| {
+        words
+            .get(*i)
+            .is_some_and(|x| x.eq_ignore_ascii_case(w.trim()))
+    });
+    if !ok {
+        return Err(bad("un des mots ne correspond pas : revoyez votre feuille"));
+    }
+    v.phrase_verified = true;
+    v.save(&dir).map_err(bad)?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+/// État du nœud principal et des nœuds de secours : hauteur, retard,
+/// version, et si un validateur tourne sur le nœud.
+async fn nodes_health(State(s): State<Shared>) -> ApiResult {
+    let (main, backups) = {
+        let st = lock(&s);
+        let v = st.vault.as_ref().ok_or_else(|| bad("aucun portefeuille"))?;
+        (v.node.clone(), v.backup_nodes.clone())
+    };
+    let result = tokio::task::spawn_blocking(move || {
+        let mut list = Vec::new();
+        let mut network = 0u64;
+        for (i, addr) in std::iter::once(main).chain(backups).enumerate() {
+            match Node::new(addr.clone()).status() {
+                Ok(st) => {
+                    let height = st.get("height").and_then(Value::as_u64).unwrap_or(0);
+                    let node = st.get("node").cloned().unwrap_or(Value::Null);
+                    let net = node
+                        .get("network_height")
+                        .and_then(Value::as_u64)
+                        .unwrap_or(height);
+                    network = network.max(net).max(height);
+                    list.push(json!({
+                        "addr": addr, "main": i == 0, "ok": true, "height": height,
+                        "version": node.get("version"), "validator": node.get("validator"),
+                        "chain_id": st.get("chain_id"),
+                    }));
+                }
+                Err(e) => list.push(json!({
+                    "addr": addr, "main": i == 0, "ok": false, "error": format!("{e:#}"),
+                })),
+            }
+        }
+        for n in &mut list {
+            if let Some(h) = n.get("height").and_then(Value::as_u64) {
+                if let Some(o) = n.as_object_mut() {
+                    o.insert("behind".into(), json!(network.saturating_sub(h)));
+                }
+            }
+        }
+        json!({ "network_height": network, "nodes": list })
+    })
+    .await
+    .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    Ok(Json(result))
 }
 
 #[derive(Deserialize)]
@@ -294,7 +510,12 @@ async fn set_node(State(s): State<Shared>, Json(r): Json<NodeReq>) -> ApiResult 
     if node.is_empty() {
         return Err(bad("adresse du nœud vide"));
     }
-    v.node = node.to_owned();
+    if node != v.node {
+        let old = std::mem::replace(&mut v.node, node.to_owned());
+        v.backup_nodes.retain(|n| n != node && n != &old);
+        v.backup_nodes.insert(0, old);
+        v.backup_nodes.truncate(8);
+    }
     v.save(&dir).map_err(bad)?;
     Ok(Json(json!({ "node": node })))
 }

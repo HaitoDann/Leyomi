@@ -36,6 +36,11 @@ pub struct Shared {
     pub blocks: u64,
     pub blocks_first_round: u64,
     pub started_ms: u64,
+    /// Plus haute hauteur validée annoncée par un pair (votes et
+    /// propositions de la hauteur suivante) : mesure le retard du nœud.
+    pub network_height: u64,
+    /// Ce nœud vote-t-il dans l'ensemble en cours ?
+    pub validator: bool,
 }
 
 impl Shared {
@@ -52,6 +57,8 @@ impl Shared {
             blocks: 0,
             blocks_first_round: 0,
             started_ms: now_ms(),
+            network_height: 0,
+            validator: false,
         })
     }
 
@@ -142,13 +149,14 @@ struct Runner {
 
 impl Runner {
     fn new_height(&mut self) {
-        let s = lock(&self.shared);
+        let mut s = lock(&self.shared);
         let height = s.chain.height().saturating_add(1);
         let validators = s.chain.next_validators();
         self.me = self
             .key
             .as_ref()
             .and_then(|k| validators.index_of(&k.public_key()));
+        s.validator = self.me.is_some();
         let params = s.chain.state().params.clone();
         self.engine = Engine::new(
             s.chain.state().chain_id.clone(),
@@ -446,6 +454,10 @@ impl Runner {
                 }
                 consensus => {
                     let height = message_height(&consensus).unwrap_or(0);
+                    {
+                        let mut s = lock(&self.shared);
+                        s.network_height = s.network_height.max(height.saturating_sub(1));
+                    }
                     if height > self.engine.height() {
                         if self.future.len() < MAX_BUFFERED {
                             self.future.push(consensus);
