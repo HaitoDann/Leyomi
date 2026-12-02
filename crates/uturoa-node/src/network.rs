@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use borsh::{BorshDeserialize, BorshSerialize};
 use futures::{AsyncReadExt, AsyncWriteExt, StreamExt};
 use libp2p::request_response::{self, ProtocolSupport};
+use libp2p::swarm::dial_opts::DialOpts;
 use libp2p::swarm::{NetworkBehaviour, SwarmEvent};
 use libp2p::{
     Multiaddr, PeerId, StreamProtocol, Swarm, SwarmBuilder, gossipsub, identity, noise, tcp, yamux,
@@ -359,7 +360,7 @@ pub async fn run(
             _ = redial.tick() => {
                 for addr in &dial_targets {
                     if peer_of(addr).is_none_or(|p| !connected.contains(&p)) {
-                        let _ = swarm.dial(addr.clone());
+                        let _ = swarm.dial(dial_opts(addr));
                     }
                 }
             }
@@ -437,6 +438,25 @@ pub async fn run(
                 _ => {}
             }
         }
+    }
+}
+
+/// Options de connexion vers un pair configuré : toujours depuis un
+/// **nouveau** port local. Par défaut, libp2p part du port d'écoute ; sous
+/// Windows, après une déconnexion, ce couple d'adresses reste bloqué un temps
+/// (`TIME_WAIT`) et chaque nouvel essai échoue (« Only one usage of each
+/// socket address »), sans repli : un nœud qui perdait un pair ne pouvait plus
+/// le rejoindre. L'écoute, elle, ne change pas.
+fn dial_opts(addr: &Multiaddr) -> DialOpts {
+    match peer_of(addr) {
+        Some(peer) => DialOpts::peer_id(peer)
+            .addresses(vec![addr.clone()])
+            .allocate_new_port()
+            .build(),
+        None => DialOpts::unknown_peer_id()
+            .address(addr.clone())
+            .allocate_new_port()
+            .build(),
     }
 }
 
