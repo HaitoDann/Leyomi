@@ -21,7 +21,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::{mpsc, watch};
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 
 pub struct Shared {
     pub chain: Chain,
@@ -266,6 +266,12 @@ impl Runner {
                         continue;
                     }
                     s.chain.store().save_guard(&s.guard)?;
+                    debug!(
+                        height = proposal.height,
+                        round = proposal.round,
+                        pol = ?proposal.pol_round,
+                        "proposition émise"
+                    );
                     let signed = proposal.sign(&key);
                     let msg = NetMessage::Proposal(signed.clone());
                     s.broadcast(msg.clone());
@@ -292,6 +298,13 @@ impl Runner {
                             s.chain.store().save_lock(vote.height, vote.round, block)?;
                         }
                     }
+                    debug!(
+                        height = vote.height,
+                        round = vote.round,
+                        kind = ?vote.kind,
+                        nil = vote.block_hash.is_none(),
+                        "vote émis"
+                    );
                     let signed = SignedVote::new(vote, me, &key);
                     let msg = NetMessage::Vote(signed.clone());
                     s.broadcast(msg.clone());
@@ -593,6 +606,10 @@ pub async fn run(
                 let s = lock(&r.shared);
                 for msg in r.own.iter().chain(r.previous.iter()) {
                     s.broadcast(msg.clone());
+                }
+                // Diagnostic : état du moteur quand la hauteur traîne.
+                if r.engine.round() > 0 && !r.engine.is_decided() {
+                    debug!(etat = %r.engine.describe(), "consensus");
                 }
                 // Preuve de notre verrou : sans elle, un pair redémarré ne
                 // peut pas accepter la re-proposition du bloc verrouillé.

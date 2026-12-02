@@ -169,6 +169,66 @@ impl Engine {
         self.round
     }
 
+    /// Résumé lisible de l'état, pour les journaux de diagnostic : round,
+    /// étape, verrou, bloc valide, propositions et votes reçus par round
+    /// (`P` prévotes, `C` précommits : poids pour le bloc proposé du round,
+    /// poids pour nil, poids total reçu).
+    pub fn describe(&self) -> String {
+        let short = |h: &Hash| {
+            h.iter()
+                .take(3)
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>()
+        };
+        let lock = |l: Option<(u32, Hash)>| {
+            l.map_or_else(|| "-".to_owned(), |(r, h)| format!("{}@{r}", short(&h)))
+        };
+        let mut rounds: BTreeSet<u32> = self.votes.keys().map(|(r, _)| *r).collect();
+        rounds.extend(self.proposals.keys());
+        let detail: Vec<String> = rounds
+            .iter()
+            .map(|r| {
+                let target = self.proposals.get(r).map(|(h, _)| *h);
+                let tally = |kind: VoteKind| {
+                    let total = self
+                        .votes_of(*r, kind)
+                        .map_or(0, |m| self.validators.power_of(m.keys()));
+                    format!(
+                        "{}/{}/{}",
+                        target.map_or(0, |h| self.power_for(*r, kind, Some(h))),
+                        self.power_for(*r, kind, None),
+                        total
+                    )
+                };
+                let prop = self.proposals.get(r).map_or_else(
+                    || "-".to_owned(),
+                    |(h, pol)| {
+                        format!(
+                            "{}{}",
+                            short(h),
+                            pol.map_or(String::new(), |v| format!("<{v}"))
+                        )
+                    },
+                );
+                format!(
+                    "r{r}[{prop} P{} C{}]",
+                    tally(VoteKind::Prevote),
+                    tally(VoteKind::Precommit)
+                )
+            })
+            .collect();
+        format!(
+            "h{} r{} {:?} verrou={} valide={} poids={} {}",
+            self.height,
+            self.round,
+            self.step,
+            lock(self.locked),
+            lock(self.valid),
+            self.validators.total_power(),
+            detail.join(" ")
+        )
+    }
+
     /// Preuve de verrou : les prévotes reçues pour notre bloc « valide »
     /// (round `vr`, bloc `h`), qui justifient sa re-proposition avec
     /// `pol_round = vr`. Le nœud les rediffuse : un pair redémarré, ou qui les
