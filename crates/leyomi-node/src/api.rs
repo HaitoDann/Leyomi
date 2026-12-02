@@ -14,7 +14,10 @@ use axum::http::StatusCode;
 use axum::response::{Html, IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use leyomi_core::{Address, MintShare, SignedTransaction, decode};
+use leyomi_core::{
+    Address, MAX_SUPPLY, MELT_PERCENT, MINT_PHASE_MS, MINT_PHASE_TOTAL, MintShare,
+    SignedTransaction, decode,
+};
 use leyomi_keystore::encoding::{hash_to_hex, key_to_hex};
 use leyomi_state::ValidatorStatus;
 use leyomi_state::staking::{
@@ -32,6 +35,7 @@ pub fn router(shared: SharedRef) -> Router {
         .route("/status", get(status))
         .route("/accounts/{address}", get(account))
         .route("/accounts/{address}/history", get(history))
+        .route("/blocks/recent", get(recent_blocks))
         .route("/blocks/{height}", get(block))
         .route("/validators", get(validators))
         .route("/mint/work", get(mint_work))
@@ -65,6 +69,19 @@ async fn status(State(shared): State<SharedRef>) -> Json<Value> {
             "period_shares": st.mint().period_total(),
         },
         "bascule": bascule_json(st),
+        "economy": {
+            "max_supply": MAX_SUPPLY.to_string(),
+            "reservoir": MAX_SUPPLY.saturating_sub(st.supply()).to_string(),
+            "mint_phase_total": MINT_PHASE_TOTAL.to_string(),
+            "mint_phase_ms": MINT_PHASE_MS,
+            "mint_elapsed_ms": st.mint_elapsed_ms(),
+            "mint_pot": st.mint().pot().to_string(),
+            "melt_percent": MELT_PERCENT,
+        },
+        "node": {
+            "version": env!("CARGO_PKG_VERSION"),
+            "uptime_ms": crate::node::now_ms().saturating_sub(s.started_ms),
+        },
         "pending_upgrade": st.pending_upgrade().map(|(v, at)| json!({
             "version": v,
             "active_from_ms": at,
@@ -168,6 +185,54 @@ async fn account(State(shared): State<SharedRef>, Path(address): Path<String>) -
         })),
     }))
     .into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct RecentQuery {
+    count: Option<u64>,
+}
+
+/// Résumé des derniers blocs, du plus récent au plus ancien (au plus 200).
+async fn recent_blocks(State(shared): State<SharedRef>, Query(q): Query<RecentQuery>) -> Response {
+    let s = lock(&shared);
+    let st = s.chain.state();
+    let top = s.chain.height();
+    let count = q.count.unwrap_or(50).clamp(1, 200);
+    let mut list = Vec::new();
+    let mut h = top;
+    while h >= 1 && u64::try_from(list.len()).unwrap_or(u64::MAX) < count {
+        let Ok(Some(block)) = s.chain.store().block(h) else {
+            break;
+        };
+        let commit = s.chain.store().commit(h).ok().flatten();
+        let hd = &block.header;
+        let proposer = st
+            .staking()
+            .set_at(h)
+            .key(hd.proposer)
+            .and_then(|k| st.staking().operator_of(k))
+            .and_then(|o| st.staking().validator(&o))
+            .map(|v| v.info.name.clone());
+        let fees: u64 = block
+            .txs
+            .iter()
+            .fold(0u64, |a, t| a.saturating_add(t.tx.fee));
+        list.push(json!({
+            "height": hd.height,
+            "hash": hash_to_hex(&block.hash()),
+            "timestamp_ms": hd.timestamp,
+            "round": commit.as_ref().map(|c| c.round),
+            "signatures": commit.as_ref().map(|c| c.signatures.len()),
+            "transactions": block.txs.len(),
+            "fees": fees.to_string(),
+            "mint_shares": block.mint_shares.len(),
+            "presence": block.presence.len(),
+            "bytes": block.encoded_len(),
+            "proposer": proposer,
+        }));
+        h = h.saturating_sub(1);
+    }
+    Json(json!({ "blocks": list })).into_response()
 }
 
 async fn block(State(shared): State<SharedRef>, Path(height): Path<String>) -> Response {

@@ -225,6 +225,11 @@ impl State {
         self.staking.set_at(self.height.saturating_add(1))
     }
 
+    /// Temps de fonctionnement compté pour la frappe (ms).
+    pub fn mint_elapsed_ms(&self) -> u64 {
+        self.mint_elapsed_ms
+    }
+
     /// Tous les comptes, par adresse.
     pub fn accounts(&self) -> impl Iterator<Item = (&Address, &Account)> {
         self.accounts.iter()

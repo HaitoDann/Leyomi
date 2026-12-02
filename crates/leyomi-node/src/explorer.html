@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Explorateur Leyomi</title>
+<title>Observatoire Leyomi</title>
 <style>
 :root{--bg:#111010;--card:#1A1817;--fg:#EFE7DD;--muted:#A39A90;--line:#2A2624;--accent:#E8662C;--flame:#F29A5C;--ok:#F29A5C;--warn:#E0B04F;color-scheme:dark}
 *{box-sizing:border-box}
@@ -27,6 +27,11 @@ form{display:flex;gap:8px;flex-wrap:wrap}
 input{flex:1;min-width:0;min-height:44px;padding:8px 12px;border:1px solid #3A3532;border-radius:6px;background:var(--card);color:var(--fg);font:inherit}
 button{min-height:44px;padding:8px 18px;border:0;border-radius:6px;background:var(--accent);color:var(--bg);font:inherit;font-weight:600;cursor:pointer}
 .ok{color:var(--ok)}.warn{color:var(--warn)}
+.bar{height:8px;background:#2A2624;border-radius:4px;overflow:hidden;margin:6px 0 2px}.bar i{display:block;height:100%;background:linear-gradient(90deg,#B4441C,var(--accent),var(--flame))}
+.charts{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:10px}
+.chart svg{width:100%;height:110px;display:block}.chart .sub{font-size:.8rem}
+.econ{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+.econ div span{color:var(--muted);font-size:.85rem}
 pre{white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
 </style>
 </head>
@@ -40,9 +45,20 @@ pre{white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
   <section class="grid" id="tiles"></section>
 
   <section class="card">
+    <h2>Économie</h2>
+    <div class="econ" id="econ"></div>
+  </section>
+
+  <section class="charts">
+    <div class="card chart"><h2>Durée des blocs</h2><div id="c-time"></div></div>
+    <div class="card chart"><h2>Parts de frappe par bloc</h2><div id="c-shares"></div></div>
+    <div class="card chart"><h2>Transactions par bloc</h2><div id="c-tx"></div></div>
+  </section>
+
+  <section class="card">
     <h2>Derniers blocs</h2>
     <div class="scroll"><table>
-      <thead><tr><th>Hauteur</th><th>Heure</th><th>Round</th><th>Signatures</th><th>Transactions</th><th>Parts</th><th>Empreinte</th></tr></thead>
+      <thead><tr><th>Hauteur</th><th>Heure</th><th>Durée</th><th>Proposeur</th><th>Round</th><th>Signatures</th><th>Tx</th><th>Frais</th><th>Parts</th><th>Taille</th><th>Empreinte</th></tr></thead>
       <tbody id="blocks"></tbody>
     </table></div>
   </section>
@@ -65,8 +81,8 @@ pre{white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
   </section>
 
   <section class="card">
-    <h2>Rechercher un compte</h2>
-    <form id="search"><input id="addr" placeholder="ley1…" aria-label="Adresse"><button>Afficher</button></form>
+    <h2>Rechercher un bloc ou un compte</h2>
+    <form id="search"><input id="addr" placeholder="hauteur ou ley1…" aria-label="Hauteur ou adresse"><button>Afficher</button></form>
     <pre id="account"></pre>
   </section>
 </main>
@@ -80,23 +96,41 @@ async function refresh() {
   try {
     const s = await get('/status');
     document.getElementById('chain').textContent = `Chaîne ${s.chain_id} · protocole ${s.protocol_version} · ${s.peers} pair(s)`;
+    const e = s.economy, n = s.node;
+    const r = await get('/blocks/recent?count=60');
+    const bl = r.blocks || [];
+    const dts = bl.slice(0, -1).map((x, i) => (x.timestamp_ms - bl[i + 1].timestamp_ms) / 1000);
+    const avg = dts.length ? dts.reduce((a, b) => a + b, 0) / dts.length : 0;
+    const days = (ms) => (ms / 86400000).toLocaleString('fr-FR', {maximumFractionDigits: 1});
     const tiles = [
       ['Hauteur', s.height.toLocaleString('fr-FR')],
+      ['Bloc moyen (60)', avg ? avg.toFixed(1) + ' s' : '–'],
       ['En circulation', coins(s.supply) + ' LEYO'],
       ['Validateurs', s.validators],
+      ['Pairs', s.peers],
       ['Difficulté de frappe', s.mint.difficulty.toLocaleString('fr-FR')],
       ['Parts (période)', s.mint.period_shares],
       ['Frais de base', s.base_fee_per_byte + ' u/octet'],
-      ['En attente', s.mempool + ' tx'],
+      ['En attente', s.mempool + ' tx · ' + s.pending_shares + ' parts'],
+      ['Nœud', 'v' + n.version + ' · ' + days(n.uptime_ms) + ' j'],
     ];
     document.getElementById('tiles').innerHTML = tiles.map(([k, v]) => `<div class="tile"><b>${esc(v)}</b><span>${k}</span></div>`).join('');
-    const rows = [];
-    for (let h = s.height; h > Math.max(0, s.height - 10); h--) {
-      const b = await get('/blocks/' + h);
-      if (b.error) break;
-      rows.push(`<tr><td>${b.height}</td><td>${new Date(b.timestamp_ms).toLocaleTimeString('fr-FR')}</td><td>${b.round ?? '–'}</td><td>${b.signatures ?? '–'}</td><td>${b.transactions.length}</td><td>${b.mint_shares}</td><td><code>${b.hash.slice(0, 16)}…</code></td></tr>`);
-    }
-    document.getElementById('blocks').innerHTML = rows.join('') || '<tr><td colspan="7">Aucun bloc pour l’instant.</td></tr>';
+    const pct = (a, b) => b > 0 ? Math.min(100, 100 * a / b) : 0;
+    const sup = Number(BigInt(s.supply)), max = Number(BigInt(e.max_supply));
+    const econ = [
+      ['Offre / plafond', coins(s.supply) + ' sur ' + coins(e.max_supply) + ' LEYO', pct(sup, max)],
+      ['Phase de frappe (temps compté)', days(e.mint_elapsed_ms) + ' j sur ' + days(e.mint_phase_ms) + ' j', pct(e.mint_elapsed_ms, e.mint_phase_ms)],
+      ['Réservoir restant', coins(e.reservoir) + ' LEYO', pct(Number(BigInt(e.reservoir)), max)],
+    ];
+    document.getElementById('econ').innerHTML = econ.map(([k, v, p]) => `<div><span>${k}</span><div class="bar"><i style="width:${p.toFixed(2)}%"></i></div><b>${esc(v)}</b> <span>${p.toFixed(2)} %</span></div>`).join('') +
+      `<div><span>Frappe de la période en cours</span><br><b>${coins(e.mint_pot)} LEYO</b></div>` +
+      `<div><span>Récompenses en attente</span><br><b>${coins(s.pending_rewards)} LEYO</b></div>` +
+      `<div><span>Frais fondus</span><br><b>${e.melt_percent} %</b> <span>(le reste au proposeur)</span></div>`;
+    const chron = bl.slice().reverse();
+    chart('c-time', chron.slice(1).map((x, i) => (x.timestamp_ms - chron[i].timestamp_ms) / 1000), ' s');
+    chart('c-shares', chron.map(x => x.mint_shares), '');
+    chart('c-tx', chron.map(x => x.transactions), '');
+    document.getElementById('blocks').innerHTML = bl.slice(0, 15).map((b, i) => `<tr><td><a href="#" data-h="${b.height}">${b.height}</a></td><td>${new Date(b.timestamp_ms).toLocaleTimeString('fr-FR')}</td><td>${dts[i] !== undefined ? dts[i].toFixed(1) + ' s' : '–'}</td><td>${esc(b.proposer ?? '–')}</td><td>${b.round ?? '–'}</td><td>${b.signatures ?? '–'}</td><td>${b.transactions}</td><td>${coins(b.fees)}</td><td>${b.mint_shares}</td><td>${b.bytes} o</td><td><code>${b.hash.slice(0, 12)}…</code></td></tr>`).join('') || '<tr><td colspan="11">Aucun bloc pour l’instant.</td></tr>';
     const v = await get('/validators');
     document.getElementById('validators').innerHTML = v.active.map(x => {
       const pct = x.epoch_expected ? (100 * x.epoch_signed / x.epoch_expected).toFixed(1) + ' %' : '–';
@@ -121,12 +155,36 @@ async function refresh() {
   }
 }
 
-document.getElementById('search').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  const a = await get('/accounts/' + encodeURIComponent(document.getElementById('addr').value.trim()));
-  document.getElementById('account').textContent = a.error ? a.error :
-    `Solde : ${coins(a.balance)} LEYO\nNonce : ${a.nonce}\nClé connue : ${a.key_known ? 'oui' : 'non'}` +
-    (a.multisig ? `\nMultisignature : ${a.multisig.threshold} sur ${a.multisig.signers.length}` : '');
+function chart(id, vals, unit) {
+  const el = document.getElementById(id);
+  if (!vals.length) { el.innerHTML = '<span class="sub">Pas encore de données.</span>'; return; }
+  const max = Math.max(...vals, 1e-9), w = 300 / vals.length;
+  const bars = vals.map((v, i) => `<rect x="${(i * w).toFixed(2)}" y="${(100 - 96 * v / max).toFixed(2)}" width="${Math.max(w - 1, 0.5).toFixed(2)}" height="${(96 * v / max).toFixed(2)}" fill="#E8662C"><title>${v.toLocaleString('fr-FR')}${unit}</title></rect>`).join('');
+  const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+  el.innerHTML = `<svg viewBox="0 0 300 100" preserveAspectRatio="none">${bars}</svg><span class="sub">max ${max.toLocaleString('fr-FR', {maximumFractionDigits: 1})}${unit} · moyenne ${avg.toLocaleString('fr-FR', {maximumFractionDigits: 1})}${unit} · ${vals.length} blocs</span>`;
+}
+
+async function show(q) {
+  const out = document.getElementById('account');
+  if (/^\d+$/.test(q)) {
+    const b = await get('/blocks/' + q);
+    out.textContent = b.error ? b.error :
+      `Bloc ${b.height}\nEmpreinte : ${b.hash}\nHeure : ${new Date(b.timestamp_ms).toLocaleString('fr-FR')}\nRound : ${b.round ?? '–'} · signatures : ${b.signatures ?? '–'}\nParts de frappe : ${b.mint_shares}\nTransactions : ${b.transactions.length}` +
+      b.transactions.map(t => '\n  ' + JSON.stringify(t)).join('');
+    return;
+  }
+  const a = await get('/accounts/' + encodeURIComponent(q));
+  if (a.error) { out.textContent = a.error; return; }
+  const h = await get('/accounts/' + encodeURIComponent(q) + '/history?limit=20');
+  const lines = (h.history || []).map(x => `\n  #${x.height}  ${x.kind.padEnd(11)} ${(Number(BigInt(x.delta)) / COIN).toLocaleString('fr-FR', {maximumFractionDigits: 4, signDisplay: 'always'})} LEYO`);
+  out.textContent = `Solde : ${coins(a.balance)} LEYO\nNonce : ${a.nonce}\nClé connue : ${a.key_known ? 'oui' : 'non'}` +
+    (a.multisig ? `\nMultisignature : ${a.multisig.threshold} sur ${a.multisig.signers.length}` : '') +
+    (lines.length ? '\nDernières opérations (historique de ce nœud) :' + lines.join('') : '');
+}
+document.getElementById('search').addEventListener('submit', (e) => { e.preventDefault(); show(document.getElementById('addr').value.trim()); });
+document.getElementById('blocks').addEventListener('click', (e) => {
+  const h = e.target.dataset && e.target.dataset.h;
+  if (h) { e.preventDefault(); document.getElementById('addr').value = h; show(h); }
 });
 
 refresh();
