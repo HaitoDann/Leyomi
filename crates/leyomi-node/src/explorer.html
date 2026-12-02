@@ -32,6 +32,16 @@ button{min-height:44px;padding:8px 18px;border:0;border-radius:6px;background:va
 .chart svg{width:100%;height:110px;display:block}.chart .sub{font-size:.8rem}
 .econ{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
 .econ div span{color:var(--muted);font-size:.85rem}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes ember{0%{background-color:rgba(232,102,44,.14)}100%{background-color:transparent}}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.tile,.card{animation:rise .35s cubic-bezier(.2,.7,.2,1) both}
+.grid .tile:nth-child(2){animation-delay:.03s}.grid .tile:nth-child(3){animation-delay:.06s}.grid .tile:nth-child(n+4){animation-delay:.09s}
+.bar i{transition:width .8s cubic-bezier(.2,.7,.2,1)}
+tr.fresh td{animation:ember 1.6s ease-out}
+.chart rect{transition:height .4s,y .4s}
+#chain::before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent);margin-right:8px;vertical-align:1px;animation:breathe 2.4s ease-in-out infinite}
 pre{white-space:pre-wrap;word-break:break-all;margin:10px 0 0}
 </style>
 </head>
@@ -114,7 +124,9 @@ async function refresh() {
       ['En attente', s.mempool + ' tx · ' + s.pending_shares + ' parts'],
       ['Nœud', 'v' + n.version + ' · ' + days(n.uptime_ms) + ' j'],
     ];
-    document.getElementById('tiles').innerHTML = tiles.map(([k, v]) => `<div class="tile"><b>${esc(v)}</b><span>${k}</span></div>`).join('');
+    const T = document.getElementById('tiles');
+    if (T.children.length === tiles.length) tiles.forEach(([k, v], i) => { T.children[i].firstChild.textContent = v; });
+    else T.innerHTML = tiles.map(([k, v]) => `<div class="tile"><b>${esc(v)}</b><span>${k}</span></div>`).join('');
     const pct = (a, b) => b > 0 ? Math.min(100, 100 * a / b) : 0;
     const sup = Number(BigInt(s.supply)), max = Number(BigInt(e.max_supply));
     const econ = [
@@ -130,7 +142,8 @@ async function refresh() {
     chart('c-time', chron.slice(1).map((x, i) => (x.timestamp_ms - chron[i].timestamp_ms) / 1000), ' s');
     chart('c-shares', chron.map(x => x.mint_shares), '');
     chart('c-tx', chron.map(x => x.transactions), '');
-    document.getElementById('blocks').innerHTML = bl.slice(0, 15).map((b, i) => `<tr><td><a href="#" data-h="${b.height}">${b.height}</a></td><td>${new Date(b.timestamp_ms).toLocaleTimeString('fr-FR')}</td><td>${dts[i] !== undefined ? dts[i].toFixed(1) + ' s' : '–'}</td><td>${esc(b.proposer ?? '–')}</td><td>${b.round ?? '–'}</td><td>${b.signatures ?? '–'}</td><td>${b.transactions}</td><td>${coins(b.fees)}</td><td>${b.mint_shares}</td><td>${b.bytes} o</td><td><code>${b.hash.slice(0, 12)}…</code></td></tr>`).join('') || '<tr><td colspan="11">Aucun bloc pour l’instant.</td></tr>';
+    const prevTop = window.lastTop || 0; window.lastTop = bl.length ? bl[0].height : 0;
+    document.getElementById('blocks').innerHTML = bl.slice(0, 15).map((b, i) => `<tr${prevTop && b.height > prevTop ? ' class="fresh"' : ''}><td><a href="#" data-h="${b.height}">${b.height}</a></td><td>${new Date(b.timestamp_ms).toLocaleTimeString('fr-FR')}</td><td>${dts[i] !== undefined ? dts[i].toFixed(1) + ' s' : '–'}</td><td>${esc(b.proposer ?? '–')}</td><td>${b.round ?? '–'}</td><td>${b.signatures ?? '–'}</td><td>${b.transactions}</td><td>${coins(b.fees)}</td><td>${b.mint_shares}</td><td>${b.bytes} o</td><td><code>${b.hash.slice(0, 12)}…</code></td></tr>`).join('') || '<tr><td colspan="11">Aucun bloc pour l’instant.</td></tr>';
     const v = await get('/validators');
     document.getElementById('validators').innerHTML = v.active.map(x => {
       const pct = x.epoch_expected ? (100 * x.epoch_signed / x.epoch_expected).toFixed(1) + ' %' : '–';

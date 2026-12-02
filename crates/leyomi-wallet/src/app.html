@@ -8,6 +8,15 @@
 :root{--bg:#111010;--card:#1A1817;--panel:#211E1C;--fg:#EFE7DD;--soft:#C9C0B5;--muted:#A39A90;--line:#2A2624;--strong-line:#3A3532;--ember-line:#5A3A26;--accent:#E8662C;--accent-fg:#111010;--flame:#F29A5C;--warn:#E0B04F;--bad:#F08A80;color-scheme:dark}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
+@keyframes rise{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+@keyframes ember{0%{background-color:rgba(232,102,44,.14)}100%{background-color:transparent}}
+@keyframes breathe{0%,100%{opacity:1}50%{opacity:.45}}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.card{animation:rise .32s cubic-bezier(.2,.7,.2,1) both}
+.tabs button{transition:background-color .18s,color .18s}
+.dot:not(.off){animation:breathe 2.4s ease-in-out infinite}
+.gauge i{transition:width .6s cubic-bezier(.2,.7,.2,1)}
+button{transition:filter .15s,transform .1s}button:active{transform:translateY(1px)}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.55 Inter,system-ui,-apple-system,"Segoe UI",sans-serif}
 a{color:var(--flame)}
 .mono,.addr,.big,td.num{font-family:"JetBrains Mono",ui-monospace,Menlo,Consolas,monospace}
