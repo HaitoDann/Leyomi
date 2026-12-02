@@ -83,6 +83,9 @@ async fn status(State(shared): State<SharedRef>) -> Json<Value> {
         "node": {
             "version": env!("CARGO_PKG_VERSION"),
             "uptime_ms": crate::node::now_ms().saturating_sub(s.started_ms),
+            "validator": s.validator,
+            "network_height": s.network_height.max(st.height),
+            "behind": s.network_height.saturating_sub(st.height),
         },
         "pending_upgrade": st.pending_upgrade().map(|(v, at)| json!({
             "version": v,

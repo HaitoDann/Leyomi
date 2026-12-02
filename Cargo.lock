@@ -1881,7 +1881,7 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "leyomi-consensus"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "borsh",
@@ -1892,7 +1892,7 @@ dependencies = [
 
 [[package]]
 name = "leyomi-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "borsh",
  "leyomi-crypto",
@@ -1901,7 +1901,7 @@ dependencies = [
 
 [[package]]
 name = "leyomi-crypto"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "bech32",
  "blake3",
@@ -1914,7 +1914,7 @@ dependencies = [
 
 [[package]]
 name = "leyomi-keystore"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -1930,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "leyomi-node"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",
@@ -1958,7 +1958,7 @@ dependencies = [
 
 [[package]]
 name = "leyomi-pow"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "blake3",
  "leyomi-core",
@@ -1969,7 +1969,7 @@ dependencies = [
 
 [[package]]
 name = "leyomi-state"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "borsh",
  "leyomi-consensus",
@@ -1980,7 +1980,7 @@ dependencies = [
 
 [[package]]
 name = "leyomi-wallet"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "axum",

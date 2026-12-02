@@ -51,6 +51,25 @@ h2{margin:0;font-size:1.05rem;font-weight:600}
 .sparks i{position:absolute;left:4px;bottom:0;width:2px;height:2px;border-radius:50%;background:#F7B27A;opacity:0;--dx:2px;animation:spark 1.6s ease-out infinite}
 .sparks i:nth-child(2){animation-delay:.9s;--dx:-5px}.sparks i:nth-child(3){animation-delay:2.1s;--dx:4px}
 @keyframes spark{0%{opacity:0;transform:translate(0,0)}15%{opacity:.9}100%{opacity:0;transform:translate(var(--dx),-16px)}}
+.alertbox{border:1px solid rgba(224,176,79,.35);background:rgba(224,176,79,.06);border-radius:8px;padding:12px 14px;font-size:.88rem;display:flex;flex-direction:column;gap:8px}
+.alertbox b{color:var(--warn);font-weight:600}
+.alertbox .mono{font-size:.8rem;overflow-wrap:anywhere}
+.alertbox em{font-style:normal;color:var(--warn);text-decoration:underline;text-underline-offset:3px}
+.alertbox.banner{flex-direction:row;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left}
+.alertbox.banner>span{flex:1 1 300px}
+.contact{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.contact .av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;background:#2A1A12;color:var(--flame);font-weight:600;font-size:.85rem;grid-row:span 2}
+.contact .addr{font-size:.74rem;overflow-wrap:anywhere}
+.nodeline{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line)}
+.switchbtn{flex:0 0 42px!important;max-width:42px;width:42px;height:24px;min-height:0;border-radius:999px;background:var(--line);position:relative;border:0;padding:0;flex:0 0 auto}
+.switchbtn::after{content:"";position:absolute;top:4px;left:4px;width:16px;height:16px;border-radius:50%;background:var(--muted);transition:left .2s,background .2s}
+.switchbtn[aria-checked="true"]{background:rgba(232,102,44,.35)}
+.switchbtn[aria-checked="true"]::after{left:22px;background:var(--accent)}
+.est{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+@media (max-width:560px){.est{grid-template-columns:minmax(0,1fr)}}
+.est div{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.est b{display:block;font-family:"JetBrains Mono",ui-monospace,monospace;font-weight:500;font-size:1.05rem}
+.est span{color:var(--muted);font-size:.75rem}
 .pop{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;padding:12px 0;border-bottom:1px dashed var(--line)}.pop:last-child{border-bottom:0}
 .pop .amt{font-family:"JetBrains Mono",ui-monospace,monospace;text-align:right}
 .chip{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:999px;font-size:.75rem;font-weight:500;border:1px solid;white-space:nowrap}
@@ -127,6 +146,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
       <button data-tab="send">Envoyer</button>
       <button data-tab="receive">Recevoir</button>
       <button data-tab="history">Historique</button>
+      <button data-tab="contacts">Carnet</button>
       <button data-tab="mine">Frapper</button>
       <button data-tab="delegate">Déléguer</button>
       <button data-tab="settings">Réglages</button>
@@ -195,6 +215,7 @@ td.num,th.num{text-align:right;white-space:nowrap}
   <!-- Portefeuille ouvert -->
   <div id="wallet" hidden>
     <!-- Accueil -->
+    <div id="banners" style="display:flex;flex-direction:column;gap:10px;margin-bottom:16px"></div>
     <div data-panel="home" class="flow">
       <section class="card glow" style="flex:1 1 100%;flex-direction:row;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:24px" aria-label="Solde">
         <div style="display:flex;flex-direction:column;gap:10px;min-width:0">
@@ -246,7 +267,8 @@ td.num,th.num{text-align:right;white-space:nowrap}
         <h1>Envoyer des LEYO</h1>
         <div class="steps"><span class="on" id="st1">1 · Saisir</span><span id="st2">2 · Vérifier</span><span id="st3">3 · Envoyé</span></div>
         <label>Depuis<select id="send-from"></select></label>
-        <label>Destinataire (adresse ley1… ou lien de paiement)<input id="send-to" autocomplete="off" spellcheck="false"></label>
+        <label>Destinataire (adresse ley1… ou lien de paiement)<input id="send-to" list="contacts-dl" autocomplete="off" spellcheck="false"></label><datalist id="contacts-dl"></datalist>
+        <div id="send-alert" class="alertbox" hidden></div>
         <div class="row">
           <label>Montant (LEYO)<input id="send-amount" inputmode="decimal" placeholder="12,5"></label>
           <label style="flex:2 1 240px">Mémo (facultatif, 64 octets)<input id="send-memo" maxlength="64"></label>
@@ -302,6 +324,24 @@ td.num,th.num{text-align:right;white-space:nowrap}
       <p class="muted" style="margin:0;font-size:.8rem">L'historique vient du nœud auquel vous êtes connecté : un nœud démarré depuis un instantané ne connaît pas les opérations plus anciennes.</p>
     </div>
 
+    <!-- Carnet -->
+    <div data-panel="contacts" class="narrow" hidden style="display:flex;flex-direction:column;gap:20px">
+      <h1>Carnet d’adresses</h1>
+      <section class="card">
+        <h2>Ajouter un contact</h2>
+        <form id="contact-form" class="row">
+          <label>Nom<input id="contact-name" maxlength="40" placeholder="Camille, Atelier Morel…"></label>
+          <label style="flex:2 1 260px">Adresse<input id="contact-addr" placeholder="ley1…" spellcheck="false" autocomplete="off"></label>
+          <button class="secondary" style="flex:0 0 auto">Ajouter</button>
+        </form>
+      </section>
+      <section class="card">
+        <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0;flex:0 0 auto">Contacts</h2><input id="contact-search" placeholder="Chercher" aria-label="Chercher un contact" style="flex:0 1 220px"></div>
+        <div id="contact-list"></div>
+      </section>
+      <p class="muted" style="margin:0;font-size:.8rem">Le carnet est enregistré dans le dossier du portefeuille, sur cet ordinateur. Il n’est pas sur la chaîne.</p>
+    </div>
+
     <!-- Frapper -->
     <div data-panel="mine" class="flow" hidden>
       <section class="card wide glow">
@@ -310,9 +350,15 @@ td.num,th.num{text-align:right;white-space:nowrap}
         <div class="gauge" role="img" id="mine-gauge-label" aria-label="Intensité de la frappe"><i id="mine-gauge" style="width:0%"></i></div>
         <div class="row">
           <label>Compte qui reçoit<select id="mine-account"></select></label>
-          <label>Cœurs utilisés<input id="mine-threads" type="number" min="1" max="64"></label>
+          <label>Cœurs utilisés (modifiable pendant la frappe)<input id="mine-threads" type="number" min="1" max="64"></label>
         </div>
         <div class="row"><button id="mine-start">Démarrer la frappe</button><button id="mine-stop" class="secondary">Arrêter</button></div>
+        <div id="mine-warn" class="alertbox" hidden><span><b>Un validateur tourne sur cet ordinateur.</b> La frappe le ralentit et peut lui faire manquer des blocs.</span><div class="row"><button class="secondary" id="mine-limit" style="flex:0 0 auto">Limiter à 2 cœurs</button></div></div>
+        <div id="mine-est" hidden>
+          <div class="row" style="justify-content:space-between;margin-bottom:8px"><b style="flex:0 0 auto">Estimation pour cette période</b><span class="muted" id="est-period" style="flex:0 0 auto;font-size:.85rem"></span></div>
+          <div class="est"><div><b id="est-rate">–</b><span>calculs par seconde</span></div><div><b id="est-share">–</b><span>de vos parts dans la période</span></div><div><b id="est-gain">–</b><span>à la clôture, si le rythme tient</span></div></div>
+          <p class="muted" style="margin:8px 0 0;font-size:.8rem">Estimation approximative : elle compte les parts acceptées depuis le dernier démarrage et suppose que les autres mineurs gardent leur rythme. Le partage réel se fait à la clôture, au prorata des parts incluses.</p>
+        </div>
         <p class="muted" style="margin:0;font-size:.85rem">Laissez au moins un cœur libre : un ordinateur saturé ralentit, et un nœud sur la même machine aussi.</p>
       </section>
       <section class="card side">
@@ -350,6 +396,33 @@ td.num,th.num{text-align:right;white-space:nowrap}
           <button class="secondary" style="flex:0 0 auto">Enregistrer</button>
         </form>
         <span class="muted" id="node-info" style="font-size:.85rem"></span>
+        <div id="nodes-list"></div>
+        <form id="backup-form" class="row">
+          <label>Nœud de secours<input id="backup-addr" placeholder="192.168.1.21:8545"></label>
+          <button class="secondary" style="flex:0 0 auto">Ajouter</button>
+        </form>
+        <div class="row" style="justify-content:space-between;align-items:center"><span style="flex:1 1 220px">Basculer seul vers un nœud de secours<span class="muted" style="display:block;font-size:.8rem">Si le principal a plus de 10 blocs de retard, ou ne répond plus pendant une minute.</span></span><button class="switchbtn" id="auto-failover" role="switch" aria-checked="false" aria-label="Basculer seul vers un nœud de secours"></button></div>
+      </section>
+      <section class="card">
+        <h2>Sécurité</h2>
+        <label>Verrouillage automatique<select id="lock-minutes"><option value="5">après 5 min</option><option value="15">après 15 min</option><option value="60">après 1 h</option><option value="0">jamais</option></select></label>
+        <form id="password-form" style="display:flex;flex-direction:column;gap:10px">
+          <b style="font-weight:500">Changer le mot de passe</b>
+          <div class="row">
+            <label>Actuel<input id="pw-old" type="password" autocomplete="current-password"></label>
+            <label>Nouveau (8 caractères au moins)<input id="pw-new" type="password" autocomplete="new-password"></label>
+            <label>Nouveau, encore<input id="pw-new2" type="password" autocomplete="new-password"></label>
+          </div>
+          <div class="row"><button class="secondary" style="flex:0 0 auto">Changer</button><span class="muted" style="font-size:.8rem;flex:1 1 200px">La phrase de récupération ne change pas.</span></div>
+        </form>
+      </section>
+      <section class="card" id="verify-card">
+        <div class="row" style="justify-content:space-between;align-items:center"><h2 style="margin:0;flex:0 0 auto">Vérifier la phrase</h2><span class="chip" id="verify-chip" style="flex:0 0 auto"></span></div>
+        <p class="muted" style="margin:0;font-size:.85rem">Trois mots tirés au hasard, à retrouver sur votre feuille. Sans la phrase, une panne de disque fait perdre les fonds.</p>
+        <form id="verify-form" style="display:flex;flex-direction:column;gap:10px">
+          <div class="row" id="verify-fields2"></div>
+          <div class="row"><label>Mot de passe<input id="verify-password" type="password" autocomplete="current-password"></label><button class="secondary" style="flex:0 0 auto;align-self:flex-end">Vérifier</button></div>
+        </form>
       </section>
       <section class="card">
         <h2>Comptes</h2>
@@ -419,6 +492,7 @@ function go(tab) {
   if (tab === 'delegate') loadValidators();
   if (tab === 'home' || tab === 'history') { overview(); loadHistory(); }
   if (tab === 'receive') showReceive();
+  if (tab === 'contacts' || tab === 'settings') { loadSettings(); if (tab === 'settings') checkNodes(); }
   window.scrollTo(0, 0);
 }
 document.querySelectorAll('#tabs button').forEach(b => b.onclick = () => go(b.dataset.tab));
@@ -651,14 +725,14 @@ $('create-btn').onclick = async () => {
   const p1 = $('new-password').value, p2 = $('new-password2').value;
   if (p1 !== p2) return showError('Les deux mots de passe ne sont pas identiques.');
   const phrase = mode === 'new' ? newPhrase : $('restore-phrase').value;
-  try { await api('/create', {phrase, password: p1}); showError(null); newPhrase = ''; await refresh(); }
+  try { await api('/create', {phrase, password: p1, verified: true}); showError(null); newPhrase = ''; await refresh(); }
   catch (e) { showError(e); }
 };
 
 // ── Verrouillage ─────────────────────────────────────────────────────────
 $('unlock-form').onsubmit = async (e) => {
   e.preventDefault();
-  try { await api('/unlock', {password: $('password').value}); $('password').value = ''; showError(null); await refresh(); }
+  try { await api('/unlock', {password: $('password').value}); $('password').value = ''; showError(null); await refresh(); loadSettings(); checkNodes(); }
   catch (err) { showError(err); }
 };
 $('lock-btn').onclick = async () => { await api('/lock', {}); await refresh(); };
@@ -686,13 +760,14 @@ function previewHtml(p) {
     '<div class="muted" style="font-size:.8rem;margin-top:6px">Un paiement validé ne peut pas être annulé. Vérifiez l’adresse.</div>';
 }
 $('preview-btn').onclick = async () => {
+  if (!checkRecipient()) return;
   try {
     const p = await api('/preview', sendBody());
     $('send-preview').innerHTML = previewHtml(p); $('send-preview').hidden = false;
     $('send-confirm').hidden = false; $('preview-btn').hidden = true; sendStep(2); showError(null);
   } catch (e) { $('send-preview').hidden = true; showError(e); }
 };
-function resetSend() { $('send-confirm').hidden = true; $('preview-btn').hidden = false; $('send-preview').hidden = true; sendStep(1); }
+function resetSend() { recipientOk = ''; $('send-alert').hidden = true; $('send-confirm').hidden = true; $('preview-btn').hidden = false; $('send-preview').hidden = true; sendStep(1); }
 for (const id of ['send-from', 'send-to', 'send-amount', 'send-memo']) $(id).oninput = resetSend;
 $('send-edit').onclick = resetSend;
 $('send-btn').onclick = async () => {
@@ -742,6 +817,7 @@ async function minerStatus() {
     for (const id of ['mine-badge', 'home-mine-badge']) if ($(id).dataset.v !== String(m.running)) { $(id).dataset.v = String(m.running); $(id).innerHTML = badge; }
     $('home-rate').textContent = m.running ? m.hashes_per_second.toFixed(1) : '–';
     $('home-accepted').textContent = m.accepted;
+    minerEstimate(m);
     $('mine-status').innerHTML = !m.running && !m.found ? '<span class="muted">Frappe arrêtée.</span>' :
       `<div class="op"><span>Calculs/s</span><span class="mono">${m.hashes_per_second.toFixed(1)}</span></div>` +
       `<div class="op"><span>Difficulté</span><span class="mono">${m.difficulty ?? '…'}</span></div>` +
@@ -802,8 +878,165 @@ $('reveal-form').onsubmit = async (e) => {
   } catch (err) { showError(err); }
 };
 
+// ── Carnet ───────────────────────────────────────────────────────────────
+let settings = null, nodes = null, recipientOk = '', mainDownSince = 0;
+const initials = (n) => n.split(/\s+/).filter(Boolean).slice(0, 2).map(w => w[0].toUpperCase()).join('');
+async function loadSettings() {
+  try { settings = await api('/settings'); renderSettings(); } catch (e) { /* verrouillé */ }
+}
+function sentCount(address) { return history.filter(l => l.kind === 'envoi' && l.counterparty === address).length; }
+function renderSettings() {
+  if (!settings) return;
+  const q = $('contact-search').value.trim().toLowerCase();
+  const list = settings.contacts.filter(c => !q || c.name.toLowerCase().includes(q) || c.address.includes(q));
+  $('contact-list').innerHTML = list.map(c => { const n = sentCount(c.address); return `<div class="contact"><span class="av">${esc(initials(c.name))}</span><b style="font-weight:500">${esc(c.name)}</b><span class="row" style="grid-row:span 2;gap:6px;flex-wrap:nowrap"><button class="secondary" data-pay="${esc(c.address)}" style="flex:0 0 auto">Envoyer</button><button class="secondary" data-del="${esc(c.address)}" style="flex:0 0 auto" aria-label="Supprimer ${esc(c.name)}">Supprimer</button></span><span class="muted addr mono">${esc(c.address)}${n ? ' · ' + n + ' envoi' + (n > 1 ? 's' : '') : ''}</span></div>`; }).join('')
+    || `<p class="muted" style="margin:8px 0 0">${settings.contacts.length ? 'Aucun contact ne correspond.' : 'Aucun contact pour l’instant.'}</p>`;
+  $('contacts-dl').innerHTML = settings.contacts.map(c => `<option value="${esc(c.address)}">${esc(c.name)}</option>`).join('');
+  $('lock-minutes').value = String(settings.lock_minutes);
+  $('auto-failover').setAttribute('aria-checked', String(settings.auto_failover));
+  $('verify-chip').className = 'chip ' + (settings.phrase_verified ? 'done' : 'wait');
+  $('verify-chip').innerHTML = settings.phrase_verified ? '<i></i>vérifiée' : '<i></i>non vérifiée';
+  renderBanners();
+}
+$('contact-search').oninput = renderSettings;
+$('contact-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try { settings = await api('/contacts', {name: $('contact-name').value, address: $('contact-addr').value}); $('contact-name').value = ''; $('contact-addr').value = ''; showError(null); renderSettings(); }
+  catch (err) { showError(err); }
+};
+$('contact-list').onclick = async (e) => {
+  const pay = e.target.dataset.pay, del = e.target.dataset.del;
+  if (pay) { go('send'); $('send-to').value = pay; resetSend(); $('send-amount').focus(); }
+  if (del) { try { settings = await api('/contacts/delete', {address: del}); renderSettings(); } catch (err) { showError(err); } }
+};
+
+// Destinataire jamais utilisé : on le signale, avec le contact le plus proche.
+function distance(a, b) {
+  const m = a.length, n = b.length; let prev = Array.from({length: n + 1}, (_, j) => j);
+  for (let i = 1; i <= m; i++) { const cur = [i]; for (let j = 1; j <= n; j++) cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); prev = cur; }
+  return prev[n];
+}
+function markDiff(a, b) { let out = ''; for (let i = 0; i < a.length; i++) out += a[i] === b[i] ? esc(a[i]) : `<em>${esc(a[i])}</em>`; return out; }
+function checkRecipient() {
+  const to = $('send-to').value.trim();
+  if (!/^ley1/.test(to) || recipientOk === to) return true;
+  const known = new Set([...(settings ? settings.contacts.map(c => c.address) : []), ...(state ? state.accounts.map(a => a.address) : []), ...history.map(l => l.counterparty).filter(Boolean)]);
+  if (known.has(to)) return true;
+  const near = (settings ? settings.contacts : []).map(c => ({c, d: distance(to, c.address)})).filter(x => x.d > 0 && x.d <= 3).sort((x, y) => x.d - y.d)[0];
+  $('send-alert').innerHTML = `<b>Adresse jamais utilisée</b>`
+    + (near ? `<span>Elle ressemble à celle de <strong>${esc(near.c.name)}</strong>, mais diffère :</span><span class="mono">${markDiff(to, near.c.address)} (saisie)<br>${markDiff(near.c.address, to)} (${esc(near.c.name)})</span>` : '<span>Ni dans le carnet, ni dans l’historique.</span>')
+    + `<span class="muted">Vérifiez l’adresse avec le destinataire : un envoi validé ne peut pas être annulé.</span><div class="row">`
+    + (near ? `<button class="secondary" id="use-near" style="flex:0 0 auto">Utiliser ${esc(near.c.name)}</button>` : '')
+    + `<button class="secondary" id="accept-to" style="flex:0 0 auto">C’est bien cette adresse</button></div>`;
+  $('send-alert').hidden = false;
+  if (near) $('use-near').onclick = () => { $('send-to').value = near.c.address; resetSend(); };
+  $('accept-to').onclick = () => { recipientOk = to; $('send-alert').hidden = true; $('preview-btn').click(); };
+  return false;
+}
+
+// ── Nœuds ────────────────────────────────────────────────────────────────
+function isLocal(addr) { return /^(127\.|localhost|\[::1\])/.test(addr); }
+async function checkNodes() {
+  if (!state || !state.unlocked) return;
+  try { nodes = await api('/nodes'); } catch (e) { return; }
+  const main = nodes.nodes.find(n => n.main);
+  $('nodes-list').innerHTML = nodes.nodes.map(n => {
+    const chip = !n.ok ? '<span class="chip fail"><i></i>injoignable</span>' : n.behind > 5 ? `<span class="chip wait"><i></i>${n.behind} blocs de retard</span>` : '<span class="chip done"><i></i>à jour</span>';
+    const info = n.ok ? `hauteur ${Number(n.height).toLocaleString('fr-FR')} · v${esc(n.version || '?')}${n.validator ? ' · validateur' : ''}` : esc(n.error || '');
+    const actions = n.main ? '' : `<span class="row" style="gap:6px;flex-wrap:nowrap;grid-row:span 2"><button class="secondary" data-use="${esc(n.addr)}" style="flex:0 0 auto">Utiliser</button><button class="secondary" data-rm="${esc(n.addr)}" style="flex:0 0 auto">Retirer</button></span>`;
+    return `<div class="nodeline"><div><span class="mono">${esc(n.addr)}</span> <span class="muted">${n.main ? 'principal' : 'secours'}</span> ${chip}<br><span class="muted" style="font-size:.8rem">${info}</span></div>${actions}</div>`;
+  }).join('');
+  // Bascule automatique.
+  if (main && !main.ok) { mainDownSince = mainDownSince || Date.now(); } else { mainDownSince = 0; }
+  const bad = main && ((!main.ok && Date.now() - mainDownSince > 60000) || (main.ok && main.behind > 10));
+  const spare = nodes.nodes.find(n => !n.main && n.ok && n.behind <= 2);
+  if (settings && settings.auto_failover && bad && spare) {
+    try { await api('/node', {node: spare.addr}); mainDownSince = 0; await refresh(); await loadSettings(); return checkNodes(); } catch (e) { showError(e); }
+  }
+  $('mine-warn').hidden = !(main && main.ok && main.validator && isLocal(main.addr));
+  renderBanners();
+}
+$('nodes-list').onclick = async (e) => {
+  const use = e.target.dataset.use, rm = e.target.dataset.rm;
+  try {
+    if (use) { await api('/node', {node: use}); await refresh(); }
+    if (rm) settings = await api('/settings', {backup_nodes: settings.backup_nodes.filter(n => n !== rm)});
+    await loadSettings(); checkNodes();
+  } catch (err) { showError(err); }
+};
+$('backup-form').onsubmit = async (e) => {
+  e.preventDefault();
+  try { settings = await api('/settings', {backup_nodes: [...settings.backup_nodes, $('backup-addr').value]}); $('backup-addr').value = ''; renderSettings(); checkNodes(); }
+  catch (err) { showError(err); }
+};
+$('auto-failover').onclick = async () => {
+  try { settings = await api('/settings', {auto_failover: $('auto-failover').getAttribute('aria-checked') !== 'true'}); renderSettings(); } catch (err) { showError(err); }
+};
+
+// ── Bandeaux ─────────────────────────────────────────────────────────────
+function renderBanners() {
+  const out = [];
+  if (settings && !settings.phrase_verified) out.push(`<div class="alertbox banner"><span><b>Phrase jamais vérifiée.</b> Sans elle, une panne de disque fait perdre les fonds.</span><button class="secondary" data-go-verify style="flex:0 0 auto">Vérifier maintenant</button></div>`);
+  const main = nodes && nodes.nodes.find(n => n.main);
+  if (main && main.ok && main.behind > 5) {
+    const spare = nodes.nodes.find(n => !n.main && n.ok && n.behind <= 2);
+    out.push(`<div class="alertbox banner"><span><b>Nœud en retard de ${main.behind} blocs.</b> Le solde affiché n’est peut-être pas à jour.</span>${spare ? `<button class="secondary" data-switch="${esc(spare.addr)}" style="flex:0 0 auto">Passer à ${esc(spare.addr)}</button>` : ''}</div>`);
+  }
+  const html = out.join('');
+  if ($('banners').dataset.v !== html) { $('banners').dataset.v = html; $('banners').innerHTML = html; }
+}
+$('banners').onclick = async (e) => {
+  if (e.target.hasAttribute('data-go-verify')) { go('settings'); newVerify(); $('verify-card').scrollIntoView(); }
+  const sw = e.target.dataset.switch;
+  if (sw) { try { await api('/node', {node: sw}); await refresh(); await loadSettings(); checkNodes(); } catch (err) { showError(err); } }
+};
+
+// ── Sécurité ─────────────────────────────────────────────────────────────
+$('lock-minutes').onchange = async () => { try { settings = await api('/settings', {lock_minutes: Number($('lock-minutes').value)}); } catch (err) { showError(err); } };
+$('password-form').onsubmit = async (e) => {
+  e.preventDefault();
+  if ($('pw-new').value !== $('pw-new2').value) return showError('Les deux nouveaux mots de passe ne sont pas identiques.');
+  try { await api('/password', {old: $('pw-old').value, new: $('pw-new').value}); for (const id of ['pw-old', 'pw-new', 'pw-new2']) $(id).value = ''; showError(null); $('password-form').querySelector('button').textContent = 'Mot de passe changé'; setTimeout(() => $('password-form').querySelector('button').textContent = 'Changer', 2500); }
+  catch (err) { showError(err); }
+};
+let verifyPicks = [];
+function newVerify() {
+  const picks = new Set(); while (picks.size < 3) picks.add(Math.floor(Math.random() * 12));
+  verifyPicks = [...picks].sort((a, b) => a - b);
+  $('verify-fields2').innerHTML = verifyPicks.map(i => `<label>Mot n° ${i + 1}<input data-vword="${i}" autocomplete="off" spellcheck="false"></label>`).join('');
+}
+$('verify-form').onsubmit = async (e) => {
+  e.preventDefault();
+  const words = [...document.querySelectorAll('[data-vword]')].map(el => [Number(el.dataset.vword), el.value]);
+  try { await api('/verify', {password: $('verify-password').value, words}); $('verify-password').value = ''; showError(null); newVerify(); await loadSettings(); }
+  catch (err) { showError(err); }
+};
+newVerify();
+
+// ── Mineur : cœurs et estimation ─────────────────────────────────────────
+let minerRunning = false;
+$('mine-threads').onchange = async () => {
+  if (!minerRunning) return;
+  try { await api('/miner/start', {account: Number($('mine-account').value), threads: Number($('mine-threads').value)}); minerStatus(); } catch (e) { showError(e); }
+};
+$('mine-limit').onclick = () => { $('mine-threads').value = 2; minerRunning ? $('mine-threads').onchange() : null; };
+function minerEstimate(m) {
+  minerRunning = m.running;
+  $('mine-est').hidden = !m.running;
+  if (!m.running || !lastStatus) return;
+  const total = Number(lastStatus.mint.period_shares || 0), mine = Number(m.accepted || 0);
+  const share = total > 0 ? Math.min(1, mine / total) : 0;
+  const pot = Number(BigInt(lastStatus.mint.pot)) / UNIT;
+  $('est-rate').textContent = m.hashes_per_second.toFixed(1);
+  $('est-share').textContent = total ? (share * 100).toLocaleString('fr-FR', {maximumFractionDigits: 1}) + ' %' : '–';
+  $('est-gain').textContent = total ? '≈ ' + (pot * share).toLocaleString('fr-FR', {maximumFractionDigits: 2}) + ' LEYO' : '–';
+  const h = Number(lastStatus.height);
+  $('est-period').textContent = `bloc ${(h % 50) + 1} sur 50 · ${total} parts dans la période`;
+}
+
 $('mine-threads').value = Math.max(1, (navigator.hardwareConcurrency || 2) - 1);
-refresh();
+refresh().then(() => { loadSettings(); checkNodes(); });
+setInterval(checkNodes, 15000);
 setInterval(() => { if (state && state.unlocked) minerStatus(); }, 3000);
 setInterval(() => { if (state && state.unlocked && !$('wallet').hidden) { overview(); loadHistory(); } }, 20000);
 </script>
