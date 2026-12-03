@@ -680,8 +680,7 @@ impl State {
             .collect();
         for key in due {
             let amount = self.staking.unbonding.remove(&key).unwrap_or(0);
-            let a = self.accounts.entry(key.1).or_default();
-            a.balance = a.balance.checked_add(amount).ok_or("dépassement")?;
+            self.accounts.credit(&key.1, amount).ok_or("dépassement")?;
         }
         Ok(())
     }
@@ -743,8 +742,9 @@ impl State {
                 if amount == 0 {
                     continue;
                 }
-                let a = self.accounts.entry(address).or_default();
-                a.balance = a.balance.checked_add(amount).ok_or("dépassement")?;
+                self.accounts
+                    .credit(&address, amount)
+                    .ok_or("dépassement")?;
                 paid = paid.checked_add(amount).ok_or("dépassement")?;
             }
         }
@@ -1085,8 +1085,9 @@ impl State {
 
         let reward = pro_rata(slashed, REPORTER_REWARD_PERCENT, 100);
         let melted = slashed.saturating_sub(reward);
-        let a = self.accounts.entry(*reporter).or_default();
-        a.balance = a.balance.checked_add(reward).ok_or(TxError::Overflow)?;
+        self.accounts
+            .credit(reporter, reward)
+            .ok_or(TxError::Overflow)?;
         self.supply = self.supply.checked_sub(melted).ok_or(TxError::Overflow)?;
         Ok(())
     }

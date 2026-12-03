@@ -50,6 +50,7 @@ tower = { version = "0.5", features = ["util", "limit"] }
 http-body-util = "0.1"
 bip39 = { version = "2", default-features = false, features = ["std"] }
 redb = "2"
+imbl = "7"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

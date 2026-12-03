@@ -5,6 +5,7 @@
 //! période), la forge, et la preuve d'enjeu (validateurs, délégation,
 //! présence, sanctions, récompenses, bascule).
 
+mod accounts;
 mod fees;
 pub mod mint;
 pub mod staking;

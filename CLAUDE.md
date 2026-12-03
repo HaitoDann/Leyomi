@@ -98,10 +98,13 @@ leyomi-wallet                       # portefeuille : ouvre le navigateur (--dir,
 
 ## 6. Points d'attention connus
 
-- `apply_block` clone tout l'état pour être atomique, et `state_root`
-  recalcule la racine de tous les comptes : simple et correct, mais en O(n).
-  À remplacer par un arbre de Merkle incrémental et un journal de
-  modifications au lot 5 (nœud).
+- Comptes : `Accounts` (`leyomi-state/src/accounts.rs`), table persistante
+  `imbl` à copie en O(1) et feuilles de Merkle tenues à jour à chaque
+  écriture. Racine et encodage identiques à l'ancienne `BTreeMap`
+  (`tests/root_compat.rs` les fige). Reste en O(n) : l'assemblage de la
+  racine (≈ 190 ms pour 1 M de comptes) et `Staking` (copié et encodé en
+  entier). Mesures : `cargo test -q --release -p leyomi-state --test perf
+  -- --ignored --nocapture`.
 - Le vote est pondéré : `ValidatorSet` (clés et poids) dans `leyomi-core`.
   Phase 1 : poids 1 ; phase 2 : stake total en pièces, figé à chaque calcul
   de l'ensemble, plafonné à 15 % du total (poids égaux sous 7 validateurs,

@@ -16,3 +16,4 @@ leyomi-core.workspace = true
 leyomi-consensus.workspace = true
 borsh.workspace = true
 thiserror.workspace = true
+imbl.workspace = true
