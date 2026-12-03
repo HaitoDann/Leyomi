@@ -320,6 +320,13 @@ aucune clé d'administration.
 - Démarrage d'un nœud : par instantané d'état, vérifié par les signatures des
   validateurs.
 - Nœud archive : facultatif, garde tout l'historique.
+- **Racine d'état** (`state_root`) : `H("ley/state" ‖ encode(variables
+  globales, racine des comptes))`. La racine des comptes est un arbre de
+  Merkle creux sur les 160 bits de l'adresse, de poids fort en tête (bit 0 à
+  gauche) : sous-arbre vide = 32 octets nuls ; sous-arbre d'un seul compte =
+  `H("ley/smt/leaf" ‖ encode(adresse, compte))` ; sinon
+  `H("ley/smt/node" ‖ gauche ‖ droite)`. Elle ne dépend que de l'ensemble des
+  comptes et se met à jour en au plus 160 empreintes par compte modifié.
 
 ## 10. Questions encore ouvertes
 

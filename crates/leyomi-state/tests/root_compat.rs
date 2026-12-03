@@ -1,6 +1,7 @@
-//! La racine d'état ne dépend pas de la structure interne des comptes : sa
-//! valeur sur un état fixe est figée ici (calculée avec l'ancienne
-//! `BTreeMap`). Si ce test échoue, c'est une règle de consensus qui change.
+//! Racine d'état et encodage d'un état fixe, figés ici. Si ce test échoue,
+//! c'est une règle de consensus (racine) ou le format des instantanés
+//! (encodage) qui change. Encodage inchangé depuis la `BTreeMap` ; racine
+//! des comptes en arbre de Merkle creux depuis la version 0.3.0.
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
 
 use leyomi_core::{Address, Params, UNITS_PER_COIN, decode_canonical, encode};
@@ -25,7 +26,7 @@ fn state_root_and_encoding_are_unchanged() {
     let s = fixed_state();
     assert_eq!(
         hex(&s.state_root()),
-        "a5f02f880111e4b604c3457fe39a25f438650b98304363ca52395fea71a11fc1"
+        "806069fc3672958d0833a404c17988d1f52c4b995da60a7782a98ca70fad1fe4"
     );
     let bytes = encode(&s);
     assert_eq!(

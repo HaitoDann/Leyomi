@@ -99,12 +99,13 @@ leyomi-wallet                       # portefeuille : ouvre le navigateur (--dir,
 ## 6. Points d'attention connus
 
 - Comptes : `Accounts` (`leyomi-state/src/accounts.rs`), table persistante
-  `imbl` à copie en O(1) et feuilles de Merkle tenues à jour à chaque
-  écriture. Racine et encodage identiques à l'ancienne `BTreeMap`
-  (`tests/root_compat.rs` les fige). Reste en O(n) : l'assemblage de la
-  racine (≈ 190 ms pour 1 M de comptes) et `Staking` (copié et encodé en
-  entier). Mesures : `cargo test -q --release -p leyomi-state --test perf
-  -- --ignored --nocapture`.
+  `imbl` à copie en O(1) et arbre de Merkle creux (SPEC §9) mis à jour à
+  chaque écriture : racine en O(1), écriture en O(log n). Depuis 0.3.0 ;
+  les réseaux antérieurs sont incompatibles (nouvelle genèse).
+  `tests/root_compat.rs` fige racine et encodage. Reste en O(n) : `Staking`
+  (copié et encodé en entier à chaque racine), à traiter avant que les
+  délégants se comptent en milliers. Mesures : `cargo test -q --release -p
+  leyomi-state --test perf -- --ignored --nocapture`.
 - Le vote est pondéré : `ValidatorSet` (clés et poids) dans `leyomi-core`.
   Phase 1 : poids 1 ; phase 2 : stake total en pièces, figé à chaque calcul
   de l'ensemble, plafonné à 15 % du total (poids égaux sous 7 validateurs,

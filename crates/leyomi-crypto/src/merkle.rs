@@ -12,11 +12,6 @@
 
 use crate::hash::{Domain, Hash, hash_tagged, hash_tagged_parts};
 
-/// Feuille de l'arbre pour la valeur `value` : `H("ley/merkle/leaf" ‖ value)`.
-pub fn merkle_leaf(value: &Hash) -> Hash {
-    leaf(value)
-}
-
 fn leaf(value: &Hash) -> Hash {
     hash_tagged(Domain::MerkleLeaf, value)
 }
@@ -38,16 +33,10 @@ fn next_level(level: &[Hash]) -> Vec<Hash> {
 
 /// Racine de Merkle des `values`, dans l'ordre.
 pub fn merkle_root(values: &[Hash]) -> Hash {
-    merkle_root_of_leaves(values.iter().map(leaf).collect())
-}
-
-/// Racine à partir de feuilles déjà calculées par [`merkle_leaf`] : même
-/// résultat que [`merkle_root`] sur les valeurs, sans rehacher les feuilles.
-pub fn merkle_root_of_leaves(leaves: Vec<Hash>) -> Hash {
-    if leaves.is_empty() {
+    if values.is_empty() {
         return hash_tagged(Domain::MerkleEmpty, &[]);
     }
-    let mut level = leaves;
+    let mut level: Vec<Hash> = values.iter().map(leaf).collect();
     while level.len() > 1 {
         level = next_level(&level);
     }
