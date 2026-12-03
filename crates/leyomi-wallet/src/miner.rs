@@ -108,7 +108,10 @@ impl Miner {
         self.threads = threads;
         self.beneficiary = Some(beneficiary);
         self.started = Some(Instant::now());
-        let found: Arc<Mutex<Vec<MintShare>>> = Arc::new(Mutex::new(Vec::new()));
+        // Parts trouvées, avec leur empreinte RandomX pour les revérifier si
+        // la difficulté monte avant l'envoi.
+        let found: Arc<Mutex<Vec<(MintShare, leyomi_core::Hash)>>> =
+            Arc::new(Mutex::new(Vec::new()));
 
         // Travail et envoi des parts.
         {
@@ -138,10 +141,24 @@ impl Miner {
                             }
                         }
                     }
-                    let batch: Vec<MintShare> = found
+                    let pending: Vec<(MintShare, leyomi_core::Hash)> = found
                         .lock()
                         .map(|mut f| std::mem::take(&mut *f))
                         .unwrap_or_default();
+                    // La difficulté a pu monter depuis le calcul : une part qui
+                    // n'atteint plus la cible serait refusée, on l'écarte ici.
+                    let current = work
+                        .lock()
+                        .ok()
+                        .and_then(|g| g.as_ref().map(|w| w.difficulty));
+                    let (batch, stale): (Vec<_>, Vec<_>) = pending
+                        .into_iter()
+                        .partition(|(_, h)| current.is_none_or(|d| meets_target(h, d)));
+                    if !stale.is_empty() {
+                        let n = u64::try_from(stale.len()).unwrap_or(0);
+                        counters.dropped.fetch_add(n, Ordering::Relaxed);
+                    }
+                    let batch: Vec<MintShare> = batch.into_iter().map(|(s, _)| s).collect();
                     if !batch.is_empty() {
                         if let Ok((n, refused)) = node.submit_shares(&batch) {
                             counters.accepted.fetch_add(n, Ordering::Relaxed);
@@ -189,7 +206,7 @@ impl Miner {
                         if let Ok(mut f) = found.lock() {
                             // Pas plus de 100 parts par envoi (un bloc n'en prend pas plus).
                             if f.len() < 100 {
-                                f.push(share);
+                                f.push((share, h));
                             } else {
                                 counters.dropped.fetch_add(1, Ordering::Relaxed);
                             }
