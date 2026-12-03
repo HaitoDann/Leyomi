@@ -135,6 +135,45 @@ pub fn send(
     amount: Amount,
     memo: Option<String>,
 ) -> Result<String> {
+    let body = TxBody::Transfer {
+        to,
+        amount,
+        memo: memo.map(String::into_bytes),
+    };
+    Ok(submit_bodies(api, key, vec![body])?
+        .into_iter()
+        .next()
+        .unwrap_or_default())
+}
+
+/// Inscrit `key` comme validateur (fiche, commission) et lui délègue `stake`
+/// depuis son propre compte : deux transactions qui se suivent.
+pub fn register_validator(
+    api: SocketAddr,
+    key: &KeyPair,
+    info: leyomi_core::ValidatorInfo,
+    commission_bps: u16,
+    max_commission_bps: u16,
+    stake: Amount,
+) -> Result<Vec<String>> {
+    let bodies = vec![
+        TxBody::RegisterValidator {
+            key: key.public_key(),
+            info,
+            commission_bps,
+            max_commission_bps,
+        },
+        TxBody::Delegate {
+            validator: key.public_key(),
+            amount: stake,
+        },
+    ];
+    submit_bodies(api, key, bodies)
+}
+
+/// Signe et soumet des transactions de `key`, aux nonces qui se suivent ;
+/// renvoie leurs identifiants.
+pub fn submit_bodies(api: SocketAddr, key: &KeyPair, bodies: Vec<TxBody>) -> Result<Vec<String>> {
     let sender = Address::from_public_key(&key.public_key());
     let status = http(api, "GET", "/status", None)?;
     let account = http(api, "GET", &format!("/accounts/{sender}"), None)?;
@@ -146,33 +185,32 @@ pub fn send(
         .as_str()
         .unwrap_or("0")
         .parse()?;
-    let nonce = field(&account, "nonce")?
-        .as_u64()
-        .unwrap_or(0)
-        .saturating_add(1);
-    let include_key = !field(&account, "key_known")?.as_bool().unwrap_or(false);
-    let mut tx = Transaction {
-        chain_id,
-        sender,
-        nonce,
-        fee: 0,
-        body: TxBody::Transfer {
-            to,
-            amount,
-            memo: memo.map(String::into_bytes),
-        },
-    };
-    let len = Amount::try_from(encode(&tx.clone().sign(key, include_key)).len()).unwrap_or(0);
-    // Marge de 2 : le frais de base peut monter d'ici l'inclusion.
-    tx.fee = base_fee.saturating_mul(len).saturating_mul(2);
-    let signed = tx.sign(key, include_key);
-    let r = http(
-        api,
-        "POST",
-        "/transactions",
-        Some(&serde_json::json!({ "hex": to_hex(&encode(&signed)) })),
-    )?;
-    Ok(field(&r, "id")?.as_str().unwrap_or_default().to_owned())
+    let mut nonce = field(&account, "nonce")?.as_u64().unwrap_or(0);
+    let mut include_key = !field(&account, "key_known")?.as_bool().unwrap_or(false);
+    let mut ids = Vec::with_capacity(bodies.len());
+    for body in bodies {
+        nonce = nonce.saturating_add(1);
+        let mut tx = Transaction {
+            chain_id: chain_id.clone(),
+            sender,
+            nonce,
+            fee: 0,
+            body,
+        };
+        let len = Amount::try_from(encode(&tx.clone().sign(key, include_key)).len()).unwrap_or(0);
+        // Marge de 2 : le frais de base peut monter d'ici l'inclusion.
+        tx.fee = base_fee.saturating_mul(len).saturating_mul(2);
+        let signed = tx.sign(key, include_key);
+        include_key = false;
+        let r = http(
+            api,
+            "POST",
+            "/transactions",
+            Some(&serde_json::json!({ "hex": to_hex(&encode(&signed)) })),
+        )?;
+        ids.push(field(&r, "id")?.as_str().unwrap_or_default().to_owned());
+    }
+    Ok(ids)
 }
 
 #[cfg(test)]

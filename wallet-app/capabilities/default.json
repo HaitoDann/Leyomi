@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Aucune permission : la page du portefeuille n'appelle aucune commande Tauri.",
+  "windows": [],
+  "permissions": []
+}

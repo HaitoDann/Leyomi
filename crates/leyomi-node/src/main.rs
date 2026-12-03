@@ -41,6 +41,15 @@ enum Command {
         /// Réseaux d'essai seulement.
         #[arg(long)]
         mint_phase_blocks: Option<u64>,
+        /// Accélération du temps compté pour l'émission (avec
+        /// --mint-phase-blocks : 52 condense un an de frappe en une semaine).
+        /// Réseaux d'essai seulement.
+        #[arg(long)]
+        issuance_speedup: Option<u64>,
+        /// Durée d'une époque en blocs (7 200 par défaut), pour une bascule
+        /// progressive plus courte. Réseaux d'essai seulement.
+        #[arg(long)]
+        epoch_blocks: Option<u64>,
         /// Premier port réseau ; en local, le validateur i écoute sur port + i - 1,
         /// et avec --hosts, tous écoutent sur ce port.
         #[arg(long, default_value_t = 30_333)]
@@ -101,6 +110,57 @@ enum Command {
         #[arg(long)]
         memo: Option<String>,
     },
+    /// Inscrit une clé de validateur et lui délègue son stake propre
+    /// (10 000 pièces au moins), payés par le compte de cette même clé.
+    RegisterValidator {
+        #[arg(long, default_value = "127.0.0.1:8545")]
+        api: std::net::SocketAddr,
+        /// Clé du validateur (celle passée à `run --key`).
+        #[arg(long)]
+        key: PathBuf,
+        /// Nom public du validateur.
+        #[arg(long)]
+        name: String,
+        /// Lieu (facultatif).
+        #[arg(long, default_value = "")]
+        site: String,
+        /// Contact (facultatif).
+        #[arg(long, default_value = "")]
+        contact: String,
+        /// Commission sur les récompenses des délégants, en pour cent.
+        #[arg(long, default_value_t = 5)]
+        commission: u16,
+        /// Plafond définitif de la commission, en pour cent.
+        #[arg(long, default_value_t = 20)]
+        max_commission: u16,
+        /// Stake propre délégué, en pièces.
+        #[arg(long, default_value = "10000")]
+        stake: String,
+    },
+    /// Test de charge : crée des comptes, les approvisionne depuis --key,
+    /// puis envoie des transactions à débit fixe (réseaux d'essai seulement).
+    Load {
+        #[arg(long, default_value = "127.0.0.1:8545")]
+        api: std::net::SocketAddr,
+        /// Clé financée qui approvisionne les comptes.
+        #[arg(long)]
+        key: PathBuf,
+        /// Nombre de comptes émetteurs.
+        #[arg(long, default_value_t = 200)]
+        accounts: usize,
+        /// Pièces versées à chaque compte.
+        #[arg(long, default_value = "2")]
+        fund: String,
+        /// Transactions par seconde visées.
+        #[arg(long, default_value_t = 20)]
+        tps: u64,
+        /// Durée de la charge, en secondes.
+        #[arg(long, default_value_t = 120)]
+        duration: u64,
+        /// Connexions simultanées à l'API.
+        #[arg(long, default_value_t = 8)]
+        workers: usize,
+    },
     /// Crée une clé chiffrée (portefeuille de test) et affiche son adresse.
     NewKey {
         #[arg(long)]
@@ -131,6 +191,8 @@ fn main() -> Result<()> {
             mint_difficulty,
             block_interval_ms,
             mint_phase_blocks,
+            issuance_speedup,
+            epoch_blocks,
             base_port,
             hosts,
             names,
@@ -167,8 +229,8 @@ fn main() -> Result<()> {
                 validators: entries,
                 block_interval_ms,
                 mint_phase_blocks,
-                issuance_speedup: None,
-                epoch_blocks: None,
+                issuance_speedup,
+                epoch_blocks,
             };
             let path = dir.join("genesis.json");
             genesis.save(&path)?;
@@ -304,6 +366,59 @@ fn main() -> Result<()> {
             let units = leyomi_node::client::parse_coins(&amount)?;
             let id = leyomi_node::client::send(api, &kp, to, units, memo)?;
             println!("transaction soumise : {id}");
+        }
+        Command::RegisterValidator {
+            api,
+            key,
+            name,
+            site,
+            contact,
+            commission,
+            max_commission,
+            stake,
+        } => {
+            if commission > max_commission || max_commission > 100 {
+                bail!("commission entre 0 et le plafond, plafond de 100 % au plus");
+            }
+            let kp = KeyFile::load(&key)?.decrypt(&password(None)?)?;
+            let info = leyomi_core::ValidatorInfo {
+                name,
+                site,
+                contact,
+            };
+            let ids = leyomi_node::client::register_validator(
+                api,
+                &kp,
+                info,
+                commission.saturating_mul(100),
+                max_commission.saturating_mul(100),
+                leyomi_node::client::parse_coins(&stake)?,
+            )?;
+            println!(
+                "validateur {} : inscription et stake soumis ({})",
+                leyomi_core::Address::from_public_key(&kp.public_key()),
+                ids.join(", ")
+            );
+        }
+        Command::Load {
+            api,
+            key,
+            accounts,
+            fund,
+            tps,
+            duration,
+            workers,
+        } => {
+            let kp = KeyFile::load(&key)?.decrypt(&password(None)?)?;
+            let cfg = leyomi_node::load::LoadConfig {
+                api,
+                accounts,
+                fund_units: leyomi_node::client::parse_coins(&fund)?,
+                tps,
+                duration: std::time::Duration::from_secs(duration),
+                workers,
+            };
+            leyomi_node::load::run(&cfg, &kp)?;
         }
         Command::NewKey { out } => {
             let kp = KeyPair::generate();

@@ -12,6 +12,7 @@ pub mod chain;
 pub mod client;
 pub mod genesis_file;
 pub mod history;
+pub mod load;
 pub mod mempool;
 pub mod network;
 pub mod node;

@@ -285,6 +285,8 @@ async fn settings(State(s): State<Shared>) -> ApiResult {
     Ok(Json(settings_json(v)))
 }
 
+/// Adresse de nœud nettoyée : `hôte:port` en HTTP simple, ou `https://hôte`
+/// (gardé tel quel, avec son préfixe) pour un nœud public derrière TLS.
 fn clean_node(node: &str) -> String {
     node.trim()
         .trim_start_matches("http://")
