@@ -24,6 +24,7 @@ main{padding:24px;display:flex;flex-direction:column;align-items:center;gap:22px
 .card.dark{background:#1A1410;color:#F2E8DA}.card.light{background:#fff;color:#1A1410;border:1px solid var(--line)}
 .word{font-size:26px;font-weight:600;letter-spacing:.2px}
 .amt{font-size:20px;font-variant-numeric:tabular-nums}
+@media(max-width:760px){body{grid-template-columns:1fr}aside{max-height:none;border-right:0;border-top:1px solid var(--line);order:2}#big{width:min(340px,86vw);height:min(340px,86vw)}}
 .leg{font-size:12px;color:var(--muted);max-width:560px;text-align:center}
 </style></head><body>
 <aside>
@@ -55,7 +56,7 @@ main{padding:24px;display:flex;flex-direction:column;align-items:center;gap:22px
   <div class="hint">Sur le réseau, un bloc dure 12 s ; plus court ici pour voir l'effet.</div>
 
   <h2>Exporter (image fixe)</h2>
-  <div class="row"><button class="primary" id="dl">Télécharger SVG</button><button id="reset">Réglages d'origine</button></div>
+  <div class="row"><button class="primary" id="dl">Copier le SVG</button><button id="reset">Réglages d'origine</button></div>
 </aside>
 <main>
   <svg id="big" viewBox="0 0 100 100"></svg>
@@ -127,7 +128,7 @@ function bind(){for(const k of Object.keys(DEF)){const el=$(k);el.value=st[k];co
   el.oninput=()=>{st[k]=+el.value;sp.textContent=el.value;render()}}}
 document.querySelectorAll('input[type=checkbox],input[type=radio]').forEach(i=>i.addEventListener('change',()=>{if(i.id==='cycle'&&!i.checked)propIdx=-1;render()}));
 $('reset').onclick=()=>{st={...DEF};spinA=0;propIdx=-1;bind();render()};
-$('dl').onclick=()=>{const R=view(st.turn+spinA,st.tilt);const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${draw(R,opts(false)).svg}</svg>`;const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([svg],{type:'image/svg+xml'}));a.download='leyomi-sphere.svg';a.click()};
+$('dl').onclick=()=>{const R=view(st.turn+spinA,st.tilt);const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${draw(R,opts(false)).svg}</svg>`;navigator.clipboard.writeText(svg).then(()=>{$('dl').textContent='Copié ✓'},()=>{$('dl').textContent='Copie refusée'}).finally(()=>setTimeout(()=>$('dl').textContent='Copier le SVG',1600))};
 let t0=performance.now();
 function tick(t){const dt=(t-t0)/1000;t0=t;const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;
  if(!reduce&&($('spin').checked||$('cycle').checked)){
