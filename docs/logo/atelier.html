@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Atelier du logo Leyomi</title>
+<style>
+:root{--ink:#1A1410;--cream:#F2E8DA;--paper:#EFE8DD;--line:#d8cdbd;--muted:#6b5f52;--accent:#D9531E}
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,sans-serif;background:var(--paper);color:var(--ink);display:grid;grid-template-columns:220px 1fr 280px;height:100vh}
+aside{padding:16px;overflow:auto;border-right:1px solid var(--line)}
+aside.right{border-right:0;border-left:1px solid var(--line)}
+h1{font-size:16px;margin:0 0 4px}h2{font-size:12px;color:var(--muted);font-weight:600;margin:18px 0 8px}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:6px 10px;cursor:pointer;color:var(--ink)}
+button:hover{border-color:var(--accent)}button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.grid button{display:flex;align-items:center;gap:6px;justify-content:flex-start}
+.grid svg{width:20px;height:20px}
+main{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:16px;overflow:auto}
+#stage{width:min(520px,70vh);height:min(520px,70vh);border-radius:22%;touch-action:none;box-shadow:0 1px 0 var(--line)}
+.previews{display:flex;align-items:flex-end;gap:18px}
+.previews div{text-align:center;font-size:11px;color:var(--muted)}
+label{display:grid;grid-template-columns:70px 1fr 40px;align-items:center;gap:6px;margin:4px 0;font-size:13px}
+input[type=range]{width:100%;accent-color:var(--accent)}
+.sw{display:flex;flex-wrap:wrap;gap:6px}
+.sw b{width:26px;height:26px;border-radius:50%;cursor:pointer;border:2px solid #fff;box-shadow:0 0 0 1px var(--line)}
+.sw b.on{box-shadow:0 0 0 2px var(--accent)}
+.layers{display:flex;flex-direction:column;gap:4px}
+.layers div{padding:5px 8px;border-radius:6px;background:#fff;border:1px solid var(--line);cursor:pointer;display:flex;justify-content:space-between}
+.layers div.on{border-color:var(--accent);font-weight:600}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.hint{color:var(--muted);font-size:12px}
+.sel{fill:none;stroke:#4aa3ff;stroke-width:.4;stroke-dasharray:1.2 .8;pointer-events:none}
+.handle{fill:#fff;stroke:#4aa3ff;stroke-width:.4;cursor:nwse-resize}
+</style></head><body>
+<aside>
+  <h1>Atelier du logo</h1>
+  <div class="hint">Melt &amp; forge : compose avec des formes simples. Glisse pour déplacer, poignée bleue pour agrandir.</div>
+  <h2>Modèles</h2>
+  <div class="row" id="presets"></div>
+  <h2>Ajouter une forme</h2>
+  <div class="grid" id="adders"></div>
+  <h2>Fond</h2>
+  <div class="row">
+    <button data-bg="ink">Encre</button><button data-bg="cream">Crème</button><button data-bg="none">Transparent</button>
+  </div>
+  <h2>Exporter</h2>
+  <div class="row">
+    <button class="primary" id="dl">Télécharger SVG</button><button id="copy">Copier le code</button>
+  </div>
+</aside>
+<main>
+  <svg id="stage" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg"></svg>
+  <div class="previews">
+    <div><svg id="p128" width="128" height="128" viewBox="0 0 100 100"></svg><br>128 px</div>
+    <div><svg id="p32" width="32" height="32" viewBox="0 0 100 100"></svg><br>32 px</div>
+    <div><svg id="p16" width="16" height="16" viewBox="0 0 100 100"></svg><br>16 px</div>
+    <div style="font-size:22px;color:var(--ink);display:flex;align-items:center;gap:6px"><svg id="pword" width="34" height="34" viewBox="0 0 100 100"></svg><b>Leyomi</b></div>
+  </div>
+  <div class="hint">Flèches : déplacer (Maj : ×5) · Suppr : effacer · Ctrl+D : dupliquer · Ctrl+Z : annuler</div>
+</main>
+<aside class="right">
+  <h2>Calques</h2>
+  <div class="layers" id="layers"></div>
+  <div class="row" style="margin-top:6px">
+    <button id="up">Monter</button><button id="down">Descendre</button><button id="dup">Dupliquer</button><button id="del">Effacer</button>
+  </div>
+  <div id="props"></div>
+</aside>
+<script>
+const PALETTE=['url(#braise)','url(#fusion)','#C2321F','#D9531E','#F28C28','#F7B955','#F2E8DA','#1A1410','#7A6A5A'];
+const NAMES={rect:'Lingot',circle:'Disque',half:'Demi-disque',arc:'Arc',tri:'Triangle',drop:'Goutte',bar:'Coulée'};
+const ICON={rect:'<rect x="3" y="7" width="14" height="7" rx="1"/>',circle:'<circle cx="10" cy="10" r="7"/>',half:'<path d="M3 8a7 7 0 0 0 14 0z"/>',arc:'<path d="M3 13a7 7 0 0 1 14 0" fill="none" stroke="currentColor" stroke-width="3"/>',tri:'<path d="M10 3l7 14H3z"/>',drop:'<path d="M10 2c4 6 6 8 6 11a6 6 0 0 1-12 0c0-3 2-5 6-11z"/>',bar:'<rect x="8" y="2" width="4" height="16" rx="2"/>'};
+const BG={ink:'#1A1410',cream:'#F2E8DA',none:'none'};
+const DEFS=`<defs><linearGradient id="braise" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F28C28"/><stop offset="1" stop-color="#C2321F"/></linearGradient><linearGradient id="fusion" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#F7B955"/><stop offset=".55" stop-color="#F28C28"/><stop offset="1" stop-color="#D9531E"/></linearGradient></defs>`;
+let uid=1;const S=(t,o)=>Object.assign({id:uid++,type:t,x:50,y:50,w:40,h:40,rot:0,fill:'#F2E8DA',op:1,th:10,a0:180,a1:360,r:2},o);
+const PRESETS={
+ 'Melt & forge':()=>[S('arc',{x:50,y:48,w:52,h:52,th:10,a0:180,a1:360,fill:'#F2E8DA'}),S('half',{x:50,y:63,w:44,h:22,fill:'url(#braise)'}),S('bar',{x:50,y:79,w:5,h:12,r:2.5,fill:'#C2321F'})],
+ 'Creuset':()=>[S('half',{x:50,y:55,w:60,h:30,fill:'#F2E8DA'}),S('half',{x:50,y:51.5,w:46,h:23,fill:'url(#fusion)'}),S('rect',{x:50,y:78,w:30,h:7,r:2,fill:'#C2321F'})],
+ 'Lingot & pièce':()=>[S('circle',{x:50,y:38,w:34,h:34,fill:'url(#braise)'}),S('rect',{x:50,y:70,w:56,h:14,r:3,fill:'#F2E8DA'}),S('tri',{x:50,y:58,w:10,h:8,rot:180,fill:'#F28C28'})],
+ 'Vide':()=>[]};
+let st={shapes:PRESETS['Melt & forge'](),bg:'ink',sel:null};let hist=[];
+try{const s=JSON.parse(localStorage.getItem('leyomi-logo'));if(s&&s.shapes){st=s;uid=Math.max(0,...s.shapes.map(x=>x.id))+1}}catch(e){}
+const $=id=>document.getElementById(id);
+const snap=()=>{hist.push(JSON.stringify(st));if(hist.length>80)hist.shift()};
+const pol=(cx,cy,rx,ry,a)=>[cx+rx*Math.cos(a*Math.PI/180),cy+ry*Math.sin(a*Math.PI/180)];
+function shapeSvg(s){
+ const {x,y,w,h}=s,hw=w/2,hh=h/2;let d;
+ const tf=`transform="rotate(${s.rot} ${x} ${y})" opacity="${s.op}"`;
+ switch(s.type){
+  case'rect':return`<rect x="${x-hw}" y="${y-hh}" width="${w}" height="${h}" rx="${s.r}" fill="${s.fill}" ${tf}/>`;
+  case'circle':return`<ellipse cx="${x}" cy="${y}" rx="${hw}" ry="${hh}" fill="${s.fill}" ${tf}/>`;
+  case'bar':return`<rect x="${x-hw}" y="${y-hh}" width="${w}" height="${h}" rx="${Math.min(hw,s.r)}" fill="${s.fill}" ${tf}/>`;
+  case'half':return`<path d="M${x-hw} ${y-hh} A${hw} ${h} 0 0 0 ${x+hw} ${y-hh}Z" fill="${s.fill}" ${tf}/>`;
+  case'tri':return`<path d="M${x} ${y-hh}L${x+hw} ${y+hh}L${x-hw} ${y+hh}Z" fill="${s.fill}" ${tf}/>`;
+  case'drop':return`<path d="M${x} ${y-hh}C${x+hw*.6} ${y-hh*.2} ${x+hw} ${y+hh*.15} ${x+hw} ${y+hh-hw}A${hw} ${hw} 0 0 1 ${x-hw} ${y+hh-hw}C${x-hw} ${y+hh*.15} ${x-hw*.6} ${y-hh*.2} ${x} ${y-hh}Z" fill="${s.fill}" ${tf}/>`;
+  case'arc':{const rx=hw-s.th/2,ry=hh-s.th/2;let a0=s.a0,a1=s.a1;if(a1-a0>=360)a1=a0+359.99;
+   const p0=pol(x,y,rx,ry,a0),p1=pol(x,y,rx,ry,a1),lg=(a1-a0)>180?1:0;
+   return`<path d="M${p0[0].toFixed(2)} ${p0[1].toFixed(2)}A${rx} ${ry} 0 ${lg} 1 ${p1[0].toFixed(2)} ${p1[1].toFixed(2)}" fill="none" stroke="${s.fill}" stroke-width="${s.th}" stroke-linecap="${s.cap?'round':'butt'}" ${tf}/>`}
+ }}
+function bgSvg(r){return st.bg==='none'?'':`<rect width="100" height="100" rx="${r}" fill="${BG[st.bg]}"/>`}
+function exportSvg(){return`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${DEFS}${bgSvg(22)}${st.shapes.map(shapeSvg).join('')}</svg>`}
+function render(){
+ const body=st.shapes.map(s=>shapeSvg(s).replace('<',`<`).replace(/^<(\w+)/,`<$1 data-id="${s.id}" style="cursor:move"`)).join('');
+ let selG='';const s=cur();
+ if(s){selG=`<g transform="rotate(${s.rot} ${s.x} ${s.y})"><rect class="sel" x="${s.x-s.w/2-1}" y="${s.y-s.h/2-1}" width="${s.w+2}" height="${s.h+2}"/><rect class="handle" data-h="1" x="${s.x+s.w/2-1.6}" y="${s.y+s.h/2-1.6}" width="3.2" height="3.2"/></g>`}
+ $('stage').innerHTML=DEFS+`<rect width="100" height="100" fill="${st.bg==='none'?'#fff':BG[st.bg]}" data-bg="1"/>`+(st.bg==='none'?'<path d="M0 0h100v100H0z" fill="url(#chk)"/>':'')+body+selG;
+ const plain=DEFS+st.shapes.map(shapeSvg).join('');
+ ['p128','p32','p16'].forEach(id=>$(id).innerHTML=DEFS+bgSvg(22)+st.shapes.map(shapeSvg).join(''));
+ $('pword').innerHTML=plain.replace(/#F2E8DA/g,'#1A1410');
+ $('stage').style.background=st.bg==='none'?'repeating-conic-gradient(#e6ddd0 0 25%,#fff 0 50%) 0 0/20px 20px':'transparent';
+ layers();props();localStorage.setItem('leyomi-logo',JSON.stringify(st));
+}
+const cur=()=>st.shapes.find(s=>s.id===st.sel);
+function layers(){$('layers').innerHTML=st.shapes.slice().reverse().map(s=>`<div data-id="${s.id}" class="${s.id===st.sel?'on':''}"><span>${NAMES[s.type]}</span><span style="width:14px;height:14px;border-radius:3px;background:${s.fill.startsWith('url')?'linear-gradient(#F28C28,#C2321F)':s.fill}"></span></div>`).join('')||'<span class="hint">Aucune forme.</span>'}
+function props(){const s=cur();if(!s){$('props').innerHTML='<h2>Forme</h2><p class="hint">Clique une forme pour la régler.</p>';return}
+ const rng=(k,l,mi,ma,stp=.5)=>`<label>${l}<input type="range" data-k="${k}" min="${mi}" max="${ma}" step="${stp}" value="${s[k]}"><span>${(+s[k]).toFixed(stp<1?1:0)}</span></label>`;
+ let h=`<h2>${NAMES[s.type]}</h2>`+rng('x','Position x',0,100)+rng('y','Position y',0,100)+rng('w','Largeur',1,100)+rng('h','Hauteur',1,100)+rng('rot','Rotation',-180,180,1)+rng('op','Opacité',.1,1,.05);
+ if(s.type==='rect'||s.type==='bar')h+=rng('r','Arrondi',0,20);
+ if(s.type==='arc')h+=rng('th','Épaisseur',1,30)+rng('a0','Début',0,360,1)+rng('a1','Fin',0,720,1)+`<label>Bouts<input type="checkbox" data-k="cap" ${s.cap?'checked':''}><span>ronds</span></label>`;
+ h+=`<h2>Couleur</h2><div class="sw">${PALETTE.map(c=>`<b data-c="${c}" class="${c===s.fill?'on':''}" style="background:${c==='url(#braise)'?'linear-gradient(#F28C28,#C2321F)':c==='url(#fusion)'?'linear-gradient(#F7B955,#D9531E)':c}" title="${c.startsWith('url')?c.slice(5,-1):c}"></b>`).join('')}</div><label style="margin-top:8px">Autre<input type="color" data-k="fill" value="${s.fill.startsWith('#')?s.fill:'#D9531E'}"><span></span></label>`;
+ $('props').innerHTML=h}
+// UI construction
+Object.keys(PRESETS).forEach(n=>{const b=document.createElement('button');b.textContent=n;b.onclick=()=>{snap();st.shapes=PRESETS[n]();st.sel=null;render()};$('presets').append(b)});
+Object.keys(NAMES).forEach(t=>{const b=document.createElement('button');b.innerHTML=`<svg viewBox="0 0 20 20" fill="currentColor">${ICON[t]}</svg>${NAMES[t]}`;
+ b.onclick=()=>{snap();const o={rect:{w:40,h:14},bar:{w:5,h:20,r:2.5,fill:'#C2321F'},arc:{w:50,h:50},tri:{w:24,h:20,fill:'#F28C28'},drop:{w:16,h:24,fill:'#C2321F'},half:{w:40,h:20,fill:'url(#braise)'}}[t]||{};const s=S(t,o);st.shapes.push(s);st.sel=s.id;render()};$('adders').append(b)});
+document.querySelectorAll('[data-bg]').forEach(b=>b.onclick=()=>{st.bg=b.dataset.bg;render()});
+$('layers').onclick=e=>{const d=e.target.closest('[data-id]');if(d){st.sel=+d.dataset.id;render()}};
+const move=dir=>{const s=cur();if(!s)return;snap();const i=st.shapes.indexOf(s),j=i+dir;if(j<0||j>=st.shapes.length)return;[st.shapes[i],st.shapes[j]]=[st.shapes[j],st.shapes[i]];render()};
+$('up').onclick=()=>move(1);$('down').onclick=()=>move(-1);
+const dup=()=>{const s=cur();if(!s)return;snap();const c={...s,id:uid++,x:s.x+4,y:s.y+4};st.shapes.push(c);st.sel=c.id;render()};
+const del=()=>{if(!cur())return;snap();st.shapes=st.shapes.filter(s=>s.id!==st.sel);st.sel=null;render()};
+$('dup').onclick=dup;$('del').onclick=del;
+$('props').oninput=e=>{const k=e.target.dataset.k,s=cur();if(!k||!s)return;s[k]=e.target.type==='checkbox'?e.target.checked:e.target.type==='color'?e.target.value:+e.target.value;
+ const sp=e.target.nextElementSibling;if(sp&&e.target.type==='range')sp.textContent=(+s[k]).toFixed(+e.target.step<1?1:0);
+rerenderLight()};
+$('props').onchange=()=>{snap();render()};
+$('props').onclick=e=>{if(e.target.dataset.c){snap();cur().fill=e.target.dataset.c;render()}};
+function rerenderLight(){const f=props;props=()=>{};render();props=f}
+// glisser
+let drag=null;const pt=e=>{const r=$('stage').getBoundingClientRect();return[(e.clientX-r.left)/r.width*100,(e.clientY-r.top)/r.height*100]};
+$('stage').onpointerdown=e=>{const [px,py]=pt(e);
+ if(e.target.dataset.h){const s=cur();snap();drag={mode:'resize',s,px,py,w:s.w,h:s.h};}
+ else if(e.target.dataset.id){st.sel=+e.target.dataset.id;const s=cur();snap();drag={mode:'move',s,px,py,x:s.x,y:s.y};}
+ else{st.sel=null;drag=null}
+ $('stage').setPointerCapture(e.pointerId);render()};
+$('stage').onpointermove=e=>{if(!drag)return;const [px,py]=pt(e),dx=px-drag.px,dy=py-drag.py,s=drag.s;
+ const q=v=>e.altKey?v:Math.round(v*2)/2;
+ if(drag.mode==='move'){s.x=q(drag.x+dx);s.y=q(drag.y+dy)}
+ else{const a=-s.rot*Math.PI/180,lx=dx*Math.cos(a)-dy*Math.sin(a),ly=dx*Math.sin(a)+dy*Math.cos(a);
+  s.w=Math.max(1,q(drag.w+lx*2));s.h=e.shiftKey?s.w*drag.h/drag.w:Math.max(1,q(drag.h+ly*2))}
+ render()};
+$('stage').onpointerup=()=>drag=null;
+document.onkeydown=e=>{if(e.target.tagName==='INPUT')return;const s=cur();
+ if((e.ctrlKey||e.metaKey)&&e.key==='z'){const p=hist.pop();if(p){st=JSON.parse(p);render()}e.preventDefault();return}
+ if((e.ctrlKey||e.metaKey)&&e.key==='d'){dup();e.preventDefault();return}
+ if(!s)return;const n=e.shiftKey?5:.5;
+ const m={ArrowLeft:[-n,0],ArrowRight:[n,0],ArrowUp:[0,-n],ArrowDown:[0,n]}[e.key];
+ if(m){snap();s.x+=m[0];s.y+=m[1];render();e.preventDefault()}
+ if(e.key==='Delete'||e.key==='Backspace'){del();e.preventDefault()}};
+$('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([exportSvg()],{type:'image/svg+xml'}));a.download='leyomi-logo.svg';a.click()};
+$('copy').onclick=async()=>{try{await navigator.clipboard.writeText(exportSvg());$('copy').textContent='Copié ✓'}catch(e){prompt('Code SVG :',exportSvg())}setTimeout(()=>$('copy').textContent='Copier le code',1500)};
+render();
+</script></body></html>
