@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Leyomi : logo tesseract</title>
+<style>
+/* VOICE sobre, technique ; IDEA un hypercube vu en projection ; PICTURE le logo animé, grand ;
+   COLOUR encre, crème, braise ; TYPE system-ui ; LAYOUT réglages à gauche, logo et aperçus à droite */
+:root{--ink:#1A1410;--paper:#EFE8DD;--line:#d8cdbd;--muted:#6b5f52;--accent:#D9531E}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;font:14px/1.4 system-ui,sans-serif;background:var(--paper);color:var(--ink);display:grid;grid-template-columns:290px 1fr;min-height:100vh}
+aside{padding:18px;border-right:1px solid var(--line);overflow:auto;max-height:100vh}
+h1{font-size:17px;margin:0 0 4px}h2{font-size:12px;color:var(--muted);font-weight:600;margin:18px 0 6px}
+.hint{color:var(--muted);font-size:12px}
+label.r{display:grid;grid-template-columns:96px 1fr 38px;align-items:center;gap:6px;margin:4px 0;font-size:13px}
+label.c{display:flex;align-items:center;gap:8px;margin:6px 0;font-size:13px;cursor:pointer}
+input[type=range]{width:100%;accent-color:var(--accent)}input{accent-color:var(--accent)}
+button{font:inherit;border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 12px;cursor:pointer;color:var(--ink)}
+button.primary{background:var(--accent);color:#fff;border-color:var(--accent)}
+button:focus-visible,input:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+main{padding:24px;display:flex;flex-direction:column;align-items:center;gap:22px}
+#big{width:min(460px,62vh);height:min(460px,62vh)}
+.sizes{display:flex;align-items:flex-end;gap:22px;flex-wrap:wrap;justify-content:center}
+.sizes div{text-align:center;font-size:11px;color:var(--muted)}
+.mock{display:flex;gap:18px;flex-wrap:wrap;justify-content:center}
+.card{border-radius:14px;padding:16px 20px;display:flex;align-items:center;gap:12px;min-width:240px}
+.card.dark{background:#1A1410;color:#F2E8DA}.card.light{background:#fff;color:#1A1410;border:1px solid var(--line)}
+.word{font-size:26px;font-weight:600}.amt{font-size:20px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.leg{font-size:12px;color:var(--muted);max-width:560px;text-align:center}
+@media(max-width:760px){body{grid-template-columns:1fr}aside{max-height:none;border-right:0;border-top:1px solid var(--line);order:2}#big{width:min(340px,86vw);height:min(340px,86vw)}}
+</style></head><body>
+<aside>
+  <h1>Leyomi : tesseract</h1>
+  <div class="hint">Un hypercube (cube en 4D) projeté : un cube dans un cube, reliés sommet à sommet. Chaque niveau en ajoute un à l'intérieur.</div>
+
+  <h2>Fractale</h2>
+  <label class="r">Niveaux<input type="range" id="depth" min="1" max="4" step="1" value="2"><span></span></label>
+  <label class="r">Rapport<input type="range" id="ratio" min=".3" max=".7" step=".01" value=".5"><span></span></label>
+  <label class="c"><input type="checkbox" id="exact" checked> Emboîtement exact (le cube intérieur devient l'extérieur du niveau suivant)</label>
+  <label class="c"><input type="checkbox" id="alt" checked> Chaque niveau tourne en sens inverse</label>
+
+  <h2>Style</h2>
+  <label class="c"><input type="radio" name="sty" value="cream" checked> Crème, cœur en braise</label>
+  <label class="c"><input type="radio" name="sty" value="ember"> Tout en braise</label>
+  <label class="c"><input type="radio" name="sty" value="fade"> Braise qui s'éteint vers l'extérieur</label>
+  <label class="c"><input type="checkbox" id="core" checked> Cœur plein (plus petit cube)</label>
+  <label class="c"><input type="checkbox" id="ring"> Bord de pièce</label>
+
+  <h2>Dessin</h2>
+  <label class="r">Trait<input type="range" id="w" min=".6" max="4" step=".1" value="2.2"><span></span></label>
+  <label class="r">Nœuds<input type="range" id="dot" min="0" max="5" step=".1" value="2.4"><span></span></label>
+  <label class="r">Taille<input type="range" id="scale" min="20" max="44" step=".5" value="34"><span></span></label>
+  <label class="r">Perspective 4D<input type="range" id="pw" min="1.6" max="5" step=".05" value="2.6"><span></span></label>
+
+  <h2>Angle (image fixe)</h2>
+  <label class="r">Plan XW<input type="range" id="axw" min="0" max="360" step="1" value="0"><span></span></label>
+  <label class="r">Plan YW<input type="range" id="ayw" min="0" max="360" step="1" value="0"><span></span></label>
+  <label class="r">Rotation Y<input type="range" id="ay" min="0" max="360" step="1" value="35"><span></span></label>
+  <label class="r">Rotation X<input type="range" id="ax" min="0" max="360" step="1" value="25"><span></span></label>
+
+  <h2>Animation</h2>
+  <label class="c"><input type="checkbox" id="anim" checked> Rotation en 4D</label>
+  <label class="r">Vitesse<input type="range" id="speed" min="0" max="60" step="1" value="18"><span></span></label>
+
+  <h2>Exporter (image fixe)</h2>
+  <div class="row"><button class="primary" id="copy">Copier le SVG</button><button id="reset">Réglages d'origine</button></div>
+</aside>
+<main>
+  <svg id="big" viewBox="0 0 100 100" role="img" aria-label="Logo Leyomi : hypercube"></svg>
+  <div class="sizes">
+    <div><svg class="mini" width="128" height="128" viewBox="0 0 100 100"></svg><br>128</div>
+    <div><svg class="mini" width="64" height="64" viewBox="0 0 100 100"></svg><br>64</div>
+    <div><svg class="mini" width="32" height="32" viewBox="0 0 100 100"></svg><br>32</div>
+    <div><svg class="mini" width="16" height="16" viewBox="0 0 100 100"></svg><br>16</div>
+  </div>
+  <div class="mock">
+    <div class="card dark"><svg class="mini" width="44" height="44" viewBox="0 0 100 100"></svg><span class="word">Leyomi</span></div>
+    <div class="card light"><svg class="mini" width="44" height="44" viewBox="0 0 100 100"></svg><span class="word">Leyomi</span></div>
+    <div class="card light"><svg class="mini" width="26" height="26" viewBox="0 0 100 100"></svg><span class="amt">1 250,00 <b>LEYO</b></span></div>
+  </div>
+  <div class="leg">Les aperçus et l'export montrent l'image fixe (angles de gauche) ; le grand logo tourne si l'animation est active.</div>
+</main>
+<script>
+{
+const $=id=>document.getElementById(id);
+const DEF={depth:2,ratio:.5,w:2.2,dot:2.4,scale:34,pw:2.6,axw:0,ayw:0,ay:35,ax:25,speed:18};
+const C={bg:'#1A1410',cream:'#F2E8DA',e1:'#F28C28',e2:'#C2321F'};
+let st={...DEF};
+try{const s=JSON.parse(localStorage.getItem('leyomi-tess')||'null');if(s)st={...DEF,...s}}catch(e){}
+// 16 sommets, 32 arêtes (sommets qui diffèrent d'une seule coordonnée)
+const V=[];for(let i=0;i<16;i++)V.push([i&1?1:-1,i&2?1:-1,i&4?1:-1,i&8?1:-1]);
+const E=[];for(let i=0;i<16;i++)for(let b=0;b<4;b++){const j=i^(1<<b);if(j>i)E.push([i,j,b])}
+const rad=d=>d*Math.PI/180;
+function rot(v,p,q,a){const c=Math.cos(a),s=Math.sin(a),o=v.slice();o[p]=v[p]*c-v[q]*s;o[q]=v[p]*s+v[q]*c;return o}
+function project(v,k,ang){
+  let p=rot(v,0,3,ang.xw);p=rot(p,1,3,ang.yw);
+  const f=1/(st.pw-p[3]);                 // perspective 4D → 3D : le cube w=+1 paraît plus grand
+  let q=[p[0]*f,p[1]*f,p[2]*f];
+  q=rot(q,0,2,ang.y);q=rot(q,1,2,ang.x);
+  const sc=st.scale/1.6*(st.pw-1)*Math.pow($('exact').checked?(st.pw-1)/(st.pw+1):st.ratio,k);
+  return[50+q[0]*sc,50-q[1]*sc,q[2],p[3]]}
+function colorFor(k,n,style){
+  if(style==='ember')return'url(#gE)';
+  if(style==='fade'){const t=n<=1?0:k/(n-1);return t>=.5?'url(#gE)':C.cream}
+  return k===n-1?'url(#gE)':C.cream}
+function draw(ang,anim){
+  const style=document.querySelector('[name=sty]:checked').value,n=st.depth,f=x=>x.toFixed(2);
+  let s=`<defs><linearGradient id="gE" gradientUnits="userSpaceOnUse" x1="0" y1="12" x2="0" y2="88"><stop offset="0" stop-color="${C.e1}"/><stop offset="1" stop-color="${C.e2}"/></linearGradient></defs><circle cx="50" cy="50" r="50" fill="${C.bg}"/>`;
+  if($('ring').checked)s+=`<circle cx="50" cy="50" r="46.5" fill="none" stroke="${C.cream}" stroke-width="1.4" opacity=".22"/>`;
+  for(let k=0;k<n;k++){
+    const dir=$('alt').checked&&k%2?-1:1,a={xw:ang.xw*dir,yw:ang.yw*dir,y:ang.y,x:ang.x};
+    const P=V.map(v=>project(v,k,a)),col=colorFor(k,n,style),lw=st.w*Math.pow(.82,k);
+    const op=style==='fade'?1-.5*(n<=1?0:(n-1-k)/(n-1))*0:1;
+    if(k===n-1&&$('core').checked){
+      // cellule intérieure (w = -1) pleine : enveloppe convexe des 8 sommets
+      const inner=P.filter((_,i)=>!(i&8)).map(p=>[p[0],p[1]]);const h=hull(inner);
+      s+=`<polygon points="${h.map(p=>f(p[0])+','+f(p[1])).join(' ')}" fill="url(#gE)" opacity=".9"/>`}
+    const es=E.map(([i,j,b])=>[(P[i][2]+P[j][2])/2,i,j,b]).sort((x,y)=>x[0]-y[0]);
+    for(const[z,i,j,b]of es){const o=.55+.45*Math.max(0,Math.min(1,(z+.6)/1.2));
+      s+=`<line x1="${f(P[i][0])}" y1="${f(P[i][1])}" x2="${f(P[j][0])}" y2="${f(P[j][1])}" stroke="${col}" stroke-width="${f(b===3?lw*.8:lw)}" stroke-linecap="round" opacity="${f(o*op)}"/>`}
+    if(st.dot>0)P.forEach(p=>{s+=`<circle cx="${f(p[0])}" cy="${f(p[1])}" r="${f(st.dot*Math.pow(.82,k)*(p[3]>0?1:.75))}" fill="${col}"/>`});
+  }
+  return s}
+function hull(pts){pts=pts.slice().sort((a,b)=>a[0]-b[0]||a[1]-b[1]);const cr=(o,a,b)=>(a[0]-o[0])*(b[1]-o[1])-(a[1]-o[1])*(b[0]-o[0]);const lo=[],up=[];
+  for(const p of pts){while(lo.length>1&&cr(lo[lo.length-2],lo[lo.length-1],p)<=0)lo.pop();lo.push(p)}
+  for(const p of pts.reverse()){while(up.length>1&&cr(up[up.length-2],up[up.length-1],p)<=0)up.pop();up.push(p)}
+  return lo.slice(0,-1).concat(up.slice(0,-1))}
+const still=()=>({xw:rad(st.axw),yw:rad(st.ayw),y:rad(st.ay),x:rad(st.ax)});
+let t4=0;
+function render(){
+  const a=still();if($('anim').checked){a.xw+=t4;a.yw+=t4*.62}
+  $('big').innerHTML=draw(a,true);
+  const s=draw(still(),false);document.querySelectorAll('.mini').forEach(m=>m.innerHTML=s);
+  try{localStorage.setItem('leyomi-tess',JSON.stringify(st))}catch(e){}}
+function bind(){for(const k of Object.keys(DEF)){const el=$(k),sp=el.nextElementSibling;el.value=st[k];sp.textContent=String(st[k]);
+  el.oninput=()=>{st[k]=+el.value;sp.textContent=el.value;render()}}}
+document.querySelectorAll('input[type=checkbox],input[type=radio]').forEach(i=>i.addEventListener('change',render));
+$('reset').onclick=()=>{st={...DEF};t4=0;bind();render()};
+$('copy').onclick=()=>{const svg=`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">${draw(still(),false)}</svg>`;
+  navigator.clipboard.writeText(svg).then(()=>{$('copy').textContent='Copié ✓'},()=>{$('copy').textContent='Copie refusée'}).finally(()=>setTimeout(()=>$('copy').textContent='Copier le SVG',1600))};
+const reduce=matchMedia('(prefers-reduced-motion: reduce)');
+let last=performance.now();
+function tick(t){const dt=Math.min(.1,(t-last)/1000);last=t;
+  if($('anim').checked&&!reduce.matches){t4=(t4+dt*rad(st.speed))%(Math.PI*4);$('big').innerHTML=draw((()=>{const a=still();a.xw+=t4;a.yw+=t4*.62;return a})(),true)}
+  requestAnimationFrame(tick)}
+bind();render();requestAnimationFrame(tick);
+}
+</script></body></html>
