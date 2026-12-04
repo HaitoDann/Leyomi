@@ -179,8 +179,30 @@ async fn account(State(shared): State<SharedRef>, Path(address): Path<String>) -
     let s = lock(&shared);
     let st = s.chain.state();
     let account = st.account(&addr);
+    let staking = st.staking();
+    let delegations: Vec<Value> = staking
+        .delegations_of(&addr)
+        .into_iter()
+        .map(|(operator, d)| {
+            let v = staking.validator(&operator);
+            json!({
+                "operator": operator.to_string(),
+                "validator_key": v.map(|v| key_to_hex(&v.key)),
+                "name": v.map(|v| v.info.name.clone()),
+                "amount": d.amount.to_string(),
+                "pending_reward": staking.pending_reward(&addr, &operator).to_string(),
+            })
+        })
+        .collect();
+    let unbonding: Vec<Value> = staking
+        .unbonding_of(&addr)
+        .into_iter()
+        .map(|(height, amount)| json!({ "release_height": height, "amount": amount.to_string() }))
+        .collect();
     Json(json!({
         "address": addr.to_string(),
+        "delegations": delegations,
+        "unbonding": unbonding,
         "balance": account.map_or(0, |a| a.balance).to_string(),
         "nonce": account.map_or(0, |a| a.nonce),
         "key_known": account.is_some_and(|a| a.key.is_some()),

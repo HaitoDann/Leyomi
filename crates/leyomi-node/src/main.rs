@@ -137,6 +137,13 @@ enum Command {
         #[arg(long, default_value = "10000")]
         stake: String,
     },
+    /// Réclame les récompenses de toutes les délégations d'une clé.
+    Claim {
+        #[arg(long, default_value = "127.0.0.1:8545")]
+        api: std::net::SocketAddr,
+        #[arg(long)]
+        key: PathBuf,
+    },
     /// Test de charge : crée des comptes, les approvisionne depuis --key,
     /// puis envoie des transactions à débit fixe (réseaux d'essai seulement).
     Load {
@@ -399,6 +406,11 @@ fn main() -> Result<()> {
                 leyomi_core::Address::from_public_key(&kp.public_key()),
                 ids.join(", ")
             );
+        }
+        Command::Claim { api, key } => {
+            let kp = KeyFile::load(&key)?.decrypt(&password(None)?)?;
+            let id = leyomi_node::client::claim_rewards(api, &kp)?;
+            println!("réclamation soumise : {id}");
         }
         Command::Load {
             api,

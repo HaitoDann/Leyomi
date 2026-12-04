@@ -129,8 +129,14 @@ L'observatoire montre alors le candidat, puis « prêt » quand sa présence
 atteint 97 % sur 3 époques. Il suffit de 7 candidats prêts pour que la
 transition démarre.
 
+L'inscription engage d'office les 10 000 pièces de stake propre (rendues
+21 jours après un `Leave`).
+
 Le portefeuille sert aussi à **déléguer** des pièces à un validateur, sans
-faire tourner de nœud.
+faire tourner de nœud (1 pièce au moins, 32 validateurs au plus par compte).
+Les récompenses s'accumulent à chaque fin d'époque et se réclament dans
+l'onglet **Déléguer**, section « Mes délégations » (bouton **Réclamer**),
+où l'on peut aussi **retirer** une délégation.
 
 ## 4. Test de charge
 

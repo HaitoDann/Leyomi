@@ -146,8 +146,9 @@ pub fn send(
         .unwrap_or_default())
 }
 
-/// Inscrit `key` comme validateur (fiche, commission) et lui délègue `stake`
-/// depuis son propre compte : deux transactions qui se suivent.
+/// Inscrit `key` comme validateur (fiche, commission). L'inscription engage
+/// d'office 10 000 pièces de stake propre ; au-delà, `stake` est complété
+/// par une délégation du même compte.
 pub fn register_validator(
     api: SocketAddr,
     key: &KeyPair,
@@ -156,19 +157,31 @@ pub fn register_validator(
     max_commission_bps: u16,
     stake: Amount,
 ) -> Result<Vec<String>> {
-    let bodies = vec![
-        TxBody::RegisterValidator {
-            key: key.public_key(),
-            info,
-            commission_bps,
-            max_commission_bps,
-        },
-        TxBody::Delegate {
+    let min = leyomi_state::staking::MIN_VALIDATOR_STAKE;
+    if stake < min {
+        bail!("le stake propre est d'au moins 10 000 pièces");
+    }
+    let mut bodies = vec![TxBody::RegisterValidator {
+        key: key.public_key(),
+        info,
+        commission_bps,
+        max_commission_bps,
+    }];
+    if stake > min {
+        bodies.push(TxBody::Delegate {
             validator: key.public_key(),
-            amount: stake,
-        },
-    ];
+            amount: stake.saturating_sub(min),
+        });
+    }
     submit_bodies(api, key, bodies)
+}
+
+/// Réclame les récompenses de toutes les délégations de `key`.
+pub fn claim_rewards(api: SocketAddr, key: &KeyPair) -> Result<String> {
+    Ok(submit_bodies(api, key, vec![TxBody::ClaimRewards])?
+        .into_iter()
+        .next()
+        .unwrap_or_default())
 }
 
 /// Signe et soumet des transactions de `key`, aux nonces qui se suivent ;

@@ -406,6 +406,14 @@ h2{letter-spacing:.01em}
         <div id="del-result" class="msg" hidden></div>
         <button id="del-send" hidden>Confirmer la délégation</button>
       </section>
+      <section class="card wide">
+        <h2>Mes délégations</h2>
+        <p class="muted" style="margin:0;font-size:.85rem">Les récompenses s’accumulent à chaque fin d’époque (un jour). Elles vous sont versées quand vous les réclamez, ou d’office quand vous modifiez la délégation.</p>
+        <div id="my-dels" class="soft">–</div>
+        <div class="row"><button id="claim-preview" class="secondary" style="flex:0 0 auto" hidden>Réclamer les récompenses</button></div>
+        <div id="my-dels-result" class="msg" hidden></div>
+        <button id="my-dels-confirm" hidden>Confirmer</button>
+      </section>
     </div>
 
     <!-- Réglages -->
@@ -511,7 +519,7 @@ async function refresh() {
 function go(tab) {
   document.querySelectorAll('#tabs button').forEach(x => { if (x.dataset.tab === tab) x.setAttribute('aria-current', 'page'); else x.removeAttribute('aria-current'); });
   document.querySelectorAll('[data-panel]').forEach(p => p.hidden = p.dataset.panel !== tab);
-  if (tab === 'delegate') loadValidators();
+  if (tab === 'delegate') { loadValidators(); loadMyDelegations(); }
   if (tab === 'home' || tab === 'history') { overview(); loadHistory(); }
   if (tab === 'receive') showReceive();
   if (tab === 'contacts' || tab === 'settings') { loadSettings(); if (tab === 'settings') checkNodes(); }
@@ -870,6 +878,45 @@ async function loadValidators() {
     }).join('') || '<tr><td colspan="5" class="muted">Aucun validateur.</td></tr>';
   } catch (e) { showError(e); }
 }
+let delAction = null;
+async function loadMyDelegations() {
+  $('my-dels-result').hidden = true; $('my-dels-confirm').hidden = true;
+  try {
+    const d = await api('/delegations', {from: Number($('del-from').value)});
+    let due = 0n;
+    const rows = d.delegations.map(x => {
+      due += BigInt(x.pending_reward);
+      return `<tr><td>${esc(x.name || x.operator)}</td><td class="mono">${fmt(BigInt(x.amount), 2)}</td><td class="mono">${fmt(BigInt(x.pending_reward), 4)}</td><td><span class="row" style="gap:6px;flex-wrap:nowrap"><input data-amt="${esc(x.validator_key)}" inputmode="decimal" placeholder="montant" style="width:7em"><button class="secondary" data-undel="${esc(x.validator_key)}" style="flex:0 0 auto">Retirer</button></span></td></tr>`;
+    }).join('');
+    const unb = d.unbonding.map(u => `<div class="muted" style="font-size:.85rem">${fmt(BigInt(u.amount), 2)} LEYO rendus au bloc ${u.release_height}</div>`).join('');
+    $('my-dels').innerHTML = (rows
+      ? `<table><thead><tr><th>Validateur</th><th>Délégué</th><th>Récompense due</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
+      : '<span class="muted">Aucune délégation depuis ce compte.</span>') + unb;
+    $('claim-preview').hidden = due === 0n;
+    for (const b of document.querySelectorAll('[data-undel]')) b.onclick = async () => {
+      const key = b.dataset.undel;
+      const amount = document.querySelector(`[data-amt="${key}"]`).value;
+      delAction = {path: '/undelegate', body: {from: Number($('del-from').value), validator: key, amount}};
+      previewDelAction();
+    };
+  } catch (e) { $('my-dels').textContent = '–'; }
+}
+async function previewDelAction() {
+  try {
+    const p = await api(delAction.path, {...delAction.body, submit: false});
+    $('my-dels-result').innerHTML = previewHtml(p); $('my-dels-result').hidden = false; $('my-dels-confirm').hidden = false; showError(null);
+  } catch (e) { $('my-dels-result').hidden = true; $('my-dels-confirm').hidden = true; showError(e); }
+}
+$('claim-preview').onclick = () => { delAction = {path: '/claim', body: {from: Number($('del-from').value)}}; previewDelAction(); };
+$('my-dels-confirm').onclick = async () => {
+  try {
+    const r = await api(delAction.path, {...delAction.body, submit: true});
+    $('my-dels-result').innerHTML = `<span class="ok">Transaction soumise.</span><br><span class="addr mono">${esc(r.id)}</span>`;
+    $('my-dels-confirm').hidden = true; delAction = null;
+    setTimeout(loadMyDelegations, 15000);
+  } catch (e) { showError(e); }
+};
+$('del-from').addEventListener('change', loadMyDelegations);
 function delBody(submit) { return {from: Number($('del-from').value), validator: $('del-validator').value, amount: $('del-amount').value, submit}; }
 $('del-preview').onclick = async () => {
   $('del-send').hidden = true;

@@ -103,3 +103,96 @@ fn cost_by_account_count() {
         );
     }
 }
+
+fn signed(state: &State, kp: &KeyPair, nonce: u64, body: TxBody) -> SignedTransaction {
+    let mut t = Transaction {
+        chain_id: CHAIN.into(),
+        sender: Address::from_public_key(&kp.public_key()),
+        nonce,
+        fee: 0,
+        body,
+    };
+    for _ in 0..3 {
+        t.fee = state.required_fee(&t.clone().sign(kp, nonce == 1)) * 2;
+    }
+    t.sign(kp, nonce == 1)
+}
+
+#[test]
+#[ignore]
+fn staking_cost_by_delegator_count() {
+    let proposer = Address::from_bytes([7; 20]);
+    let mut s = State::genesis(CHAIN, Params::default());
+    let vals: Vec<KeyPair> = (0..21).map(|_| KeyPair::generate()).collect();
+    for (i, kp) in vals.iter().enumerate() {
+        s.credit_for_tests(
+            &Address::from_public_key(&kp.public_key()),
+            20_000 * UNITS_PER_COIN,
+        );
+        let reg = signed(
+            &s,
+            kp,
+            1,
+            TxBody::RegisterValidator {
+                key: kp.public_key(),
+                info: leyomi_core::ValidatorInfo {
+                    name: format!("v{i}"),
+                    site: String::new(),
+                    contact: String::new(),
+                },
+                commission_bps: 500,
+                max_commission_bps: 2_000,
+            },
+        );
+        s.apply_tx(&reg, &proposer).unwrap();
+    }
+    let mut done = 0u64;
+    for target in [1_000u64, 10_000, 100_000] {
+        while done < target {
+            let kp = KeyPair::generate();
+            s.credit_for_tests(
+                &Address::from_public_key(&kp.public_key()),
+                10 * UNITS_PER_COIN,
+            );
+            let d = signed(
+                &s,
+                &kp,
+                1,
+                TxBody::Delegate {
+                    validator: vals[(done % 21) as usize].public_key(),
+                    amount: UNITS_PER_COIN,
+                },
+            );
+            s.apply_tx(&d, &proposer).unwrap();
+            done += 1;
+        }
+        let t = Instant::now();
+        let _c = s.clone();
+        let clone = ms(t);
+        let t = Instant::now();
+        let _r = s.state_root();
+        let root = ms(t);
+        let kp = KeyPair::generate();
+        s.credit_for_tests(
+            &Address::from_public_key(&kp.public_key()),
+            10 * UNITS_PER_COIN,
+        );
+        let d = signed(
+            &s,
+            &kp,
+            1,
+            TxBody::Delegate {
+                validator: vals[3].public_key(),
+                amount: UNITS_PER_COIN,
+            },
+        );
+        let t = Instant::now();
+        let mut probe = s.clone();
+        probe.apply_tx(&d, &proposer).unwrap();
+        let _ = probe.state_root();
+        let one = ms(t);
+        println!(
+            "{target:>7} délégants : copie {clone:7.2} ms | racine {root:7.2} ms | 1 délégation + racine {one:7.2} ms"
+        );
+    }
+}

@@ -236,6 +236,12 @@ impl State {
         self.accounts.iter()
     }
 
+    /// Comptes modifiés depuis `before` (en O(changements) quand `self`
+    /// dérive de `before`, ce qui est le cas d'un bloc appliqué).
+    pub fn changed_accounts(&self, before: &State) -> Vec<Address> {
+        self.accounts.changed_keys(&before.accounts)
+    }
+
     pub fn account(&self, address: &Address) -> Option<&Account> {
         self.accounts.get(address)
     }
@@ -296,7 +302,7 @@ impl State {
             self.pending_rewards,
             self.base_fee_per_byte,
             &self.mint,
-            &self.staking,
+            self.staking.root(),
             self.phase_end,
             self.last_time_ms,
             self.mint_elapsed_ms,
@@ -525,7 +531,8 @@ impl State {
             | TxBody::Unjail
             | TxBody::Leave
             | TxBody::ReportEquivocation { .. }
-            | TxBody::SignalUpgrade { .. } => {
+            | TxBody::SignalUpgrade { .. }
+            | TxBody::ClaimRewards => {
                 if let StakeDebit::Amount(a) = self.staking_tx(&tx.sender, height, &tx.body)? {
                     debit = debit.checked_add(a).ok_or(TxError::Overflow)?;
                 }

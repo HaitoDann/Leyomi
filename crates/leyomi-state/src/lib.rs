@@ -8,6 +8,7 @@
 mod accounts;
 mod fees;
 pub mod mint;
+pub mod smt;
 pub mod staking;
 mod state;
 

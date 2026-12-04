@@ -1,7 +1,8 @@
 //! Racine d'état et encodage d'un état fixe, figés ici. Si ce test échoue,
 //! c'est une règle de consensus (racine) ou le format des instantanés
-//! (encodage) qui change. Encodage inchangé depuis la `BTreeMap` ; racine
-//! des comptes en arbre de Merkle creux depuis la version 0.3.0.
+//! (encodage) qui change : nouvelle version de protocole. Valeurs de la
+//! version 0.3.0 (comptes, fiches, délégations et restitutions en arbres de
+//! Merkle creux).
 #![allow(clippy::unwrap_used, clippy::arithmetic_side_effects)]
 
 use leyomi_core::{Address, Params, UNITS_PER_COIN, decode_canonical, encode};
@@ -26,7 +27,7 @@ fn state_root_and_encoding_are_unchanged() {
     let s = fixed_state();
     assert_eq!(
         hex(&s.state_root()),
-        "806069fc3672958d0833a404c17988d1f52c4b995da60a7782a98ca70fad1fe4"
+        "ab70281c7595982773ec9886c8694e330af42b21e10f84bd15358f88ef02db0a"
     );
     let bytes = encode(&s);
     assert_eq!(
@@ -34,7 +35,7 @@ fn state_root_and_encoding_are_unchanged() {
             leyomi_crypto::Domain::State,
             &bytes
         )),
-        "cdd9889b746bfe83ec5906e0852a9d3fa7b848cdf2ff84f3fe75e8a468fa5001"
+        "ab6faf986897ea2e789d8beb8280ef75827b4d7ff43e45a5273a8788be4a29dc"
     );
     let back: State = decode_canonical(&bytes).unwrap();
     assert_eq!(back, s);

@@ -76,7 +76,8 @@ leyomi-node info --genesis net/genesis.json --data-dir net/d1
 leyomi-node new-key --out alice.json
 leyomi-node mine --api 127.0.0.1:8545 --address ley1…
 leyomi-node send --api 127.0.0.1:8545 --key alice.json --to ley1… --amount 12,5
-leyomi-node register-validator --api 127.0.0.1:8545 --key validateur.json --name Nom   # inscription + 10 000 pièces de stake
+leyomi-node register-validator --api 127.0.0.1:8545 --key validateur.json --name Nom   # inscription (engage 10 000 pièces)
+leyomi-node claim --api 127.0.0.1:8545 --key alice.json   # réclame les récompenses de délégation
 leyomi-node load --api 127.0.0.1:8545 --key charge.json --accounts 200 --tps 50 --duration 120   # test de charge
 leyomi-wallet                       # portefeuille : ouvre le navigateur (--dir, --port, --no-browser)
 cd wallet-app && cargo tauri build  # application de bureau (Linux : libwebkit2gtk-4.1-dev)
@@ -107,10 +108,19 @@ cd wallet-app && cargo tauri build  # application de bureau (Linux : libwebkit2g
   `imbl` à copie en O(1) et arbre de Merkle creux (SPEC §9) mis à jour à
   chaque écriture : racine en O(1), écriture en O(log n). Depuis 0.3.0 ;
   les réseaux antérieurs sont incompatibles (nouvelle genèse).
-  `tests/root_compat.rs` fige racine et encodage. Reste en O(n) : `Staking`
-  (copié et encodé en entier à chaque racine), à traiter avant que les
-  délégants se comptent en milliers. Mesures : `cargo test -q --release -p
-  leyomi-state --test perf -- --ignored --nocapture`.
+  `tests/root_compat.rs` fige racine et encodage. Mesures : `cargo test -q
+  --release -p leyomi-state --test perf -- --ignored --nocapture`.
+- Staking (même mécanisme, `smt.rs`) : fiches, délégations et restitutions
+  en `SmtMap` ; index dérivés jamais encodés (`keys`, `by_operator`),
+  reconstruits au décodage. Récompenses par **index cumulé**
+  (`reward_index`, échelle 10¹⁸) : la fin d'époque est en O(validateurs) ;
+  une délégation se règle par `settle` (`ClaimRewards`, `Delegate`,
+  `Undelegate`, `Leave`, sanction). `owed` (attribué, non réglé) entre dans
+  l'invariant. Toute écriture d'une fiche passe par `insert` /
+  `update_existing` (jamais de `get_mut`) pour tenir la racine à jour.
+- Inscription : engage d'office 10 000 pièces ; délégation ≥ 1 pièce ;
+  32 délégations au plus par compte ; présence comptée seulement tant que
+  la bascule n'a pas démarré.
 - Le vote est pondéré : `ValidatorSet` (clés et poids) dans `leyomi-core`.
   Phase 1 : poids 1 ; phase 2 : stake total en pièces, figé à chaque calcul
   de l'ensemble, plafonné à 15 % du total (poids égaux sous 7 validateurs,
@@ -134,7 +144,7 @@ cd wallet-app && cargo tauri build  # application de bureau (Linux : libwebkit2g
 - Une part est vérifiée par RandomX à son arrivée ; `CachedPow` mémoïse les
   empreintes, et `Chain` garde l'état résultant du dernier bloc vérifié (clé :
   empreinte du bloc **entier**, jamais de l'en-tête seul).
-- `mine`, `send`, `new-key`, `register-validator` et `load` restent des
+- `mine`, `send`, `new-key`, `register-validator`, `claim` et `load` restent des
   outils de test en ligne de commande ; le portefeuille est `leyomi-wallet`
   (navigateur) ou `wallet-app` (fenêtre). Le portefeuille joint un nœud en
   `hôte:port` (HTTP) ou `https://…` (ureq, rustls).

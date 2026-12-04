@@ -159,6 +159,9 @@ pub fn router_with_kdf(dir: PathBuf, token: String, kdf: Kdf) -> Router {
         .route("/preview", post(preview))
         .route("/send", post(send))
         .route("/delegate", post(delegate))
+        .route("/undelegate", post(undelegate))
+        .route("/claim", post(claim))
+        .route("/delegations", post(delegations))
         .route("/miner", get(miner_status))
         .route("/miner/start", post(miner_start))
         .route("/miner/stop", post(miner_stop))
@@ -846,6 +849,62 @@ async fn delegate(State(s): State<Shared>, Json(r): Json<DelegateReq>) -> ApiRes
         )
     })
     .await
+}
+
+async fn undelegate(State(s): State<Shared>, Json(r): Json<DelegateReq>) -> ApiResult {
+    let from = r.from;
+    let submit = r.submit;
+    run_prepared(&s, from, submit, move |n, k| {
+        let validator: PublicKey = key_from_hex(&r.validator)?;
+        let amount = parse_coins(&r.amount)?;
+        if amount == 0 {
+            bail!("le montant doit être positif");
+        }
+        prepare(
+            n,
+            k,
+            TxBody::Undelegate { validator, amount },
+            0,
+            vec![format!(
+                "{} LEYO vous seront rendus dans 21 jours ; ils ne rapportent plus rien d'ici là.",
+                format_coins(amount)
+            )],
+        )
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+struct FromReq {
+    from: usize,
+    #[serde(default)]
+    submit: bool,
+}
+
+async fn claim(State(s): State<Shared>, Json(r): Json<FromReq>) -> ApiResult {
+    run_prepared(&s, r.from, r.submit, move |n, k| {
+        prepare(n, k, TxBody::ClaimRewards, 0, Vec::new())
+    })
+    .await
+}
+
+/// Délégations, récompenses dues et restitutions d'un compte.
+async fn delegations(State(s): State<Shared>, Json(r): Json<FromReq>) -> ApiResult {
+    let (node, key) = {
+        let st = lock(&s);
+        (st.node(), st.key(r.from).map_err(bad)?)
+    };
+    let address = Address::from_public_key(&key.public_key()).to_string();
+    tokio::task::spawn_blocking(move || node.account(&address))
+        .await
+        .map_err(|e| fail(StatusCode::INTERNAL_SERVER_ERROR, e))?
+        .map(|a| {
+            Json(json!({
+                "delegations": a.get("delegations").cloned().unwrap_or(json!([])),
+                "unbonding": a.get("unbonding").cloned().unwrap_or(json!([])),
+            }))
+        })
+        .map_err(bad)
 }
 
 async fn miner_status(State(s): State<Shared>) -> Json<Value> {
