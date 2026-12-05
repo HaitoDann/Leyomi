@@ -6,6 +6,7 @@
 
 pub mod amount;
 pub mod app;
+pub mod launch;
 pub mod miner;
 pub mod node;
 pub mod vault;

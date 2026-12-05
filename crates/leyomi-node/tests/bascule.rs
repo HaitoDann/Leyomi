@@ -224,7 +224,8 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
     })
     .await;
 
-    // Inscription et stake propre, puis démarrage de leurs nœuds.
+    // Inscription : elle engage d'office le stake propre minimal. Puis
+    // démarrage de leurs nœuds.
     for (i, k) in fresh.iter().enumerate() {
         submit(
             &n0,
@@ -239,15 +240,6 @@ async fn mint_fund_register_and_switch_to_proof_of_stake() {
                 },
                 commission_bps: 500,
                 max_commission_bps: 2_000,
-            },
-        );
-        submit(
-            &n0,
-            k,
-            2,
-            TxBody::Delegate {
-                validator: k.public_key(),
-                amount: MIN_VALIDATOR_STAKE,
             },
         );
     }

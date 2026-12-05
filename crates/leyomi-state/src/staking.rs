@@ -1,11 +1,19 @@
 //! Validateurs, délégation, présence, sanctions, récompenses et bascule
 //! (SPEC §4).
 //!
-//! Le moteur de consensus compte les votes à poids égal : chaque validateur
-//! actif pèse `1 / n`. Le stake sert à **sélectionner** les validateurs (les
-//! mieux classés) et à **partager** les récompenses. Avec au moins 10
-//! validateurs actifs, aucun ne pèse plus de 10 % du vote.
+//! Le vote est pondéré par le stake, plafonné à 15 % (ADR 0005, 0010).
+//!
+//! Tenue à l'échelle :
+//! - fiches, délégations et restitutions sont des tables engagées par un
+//!   arbre de Merkle creux (`smt`) : copie en O(1), racine sans tout
+//!   réencoder ;
+//! - les récompenses d'époque ne créditent pas chaque délégant : chaque
+//!   validateur tient un **index cumulé** de récompense par unité de stake,
+//!   et une délégation se règle (`settle`) quand elle change ou sur
+//!   `ClaimRewards`. La fin d'époque est en O(validateurs), pas en
+//!   O(délégations).
 
+use crate::smt::SmtMap;
 use crate::state::{State, TxError};
 use borsh::{BorshDeserialize, BorshSerialize};
 use leyomi_consensus::Evidence;
@@ -33,6 +41,13 @@ pub const MIN_AVAILABILITY_BPS: u64 = 9_700;
 pub const ABSENCE_JAIL_BLOCKS: u64 = 1_000;
 /// Durée minimale d'une mise à l'écart : une époque.
 pub const JAIL_MIN_BLOCKS: u64 = EPOCH_BLOCKS;
+/// Délégation minimale : 1 pièce (évite de gonfler l'état de poussière).
+pub const MIN_DELEGATION: Amount = UNITS_PER_COIN;
+/// Délégations distinctes au plus par compte : borne le coût de
+/// `ClaimRewards`.
+pub const MAX_DELEGATIONS_PER_ACCOUNT: usize = 32;
+/// Échelle de l'index cumulé de récompense (récompense par unité de stake).
+pub const REWARD_SCALE: u128 = 1_000_000_000_000_000_000;
 /// Délai de restitution du stake : 21 jours.
 pub const UNBONDING_BLOCKS: u64 = 21 * EPOCH_BLOCKS;
 /// En dessous, on ne retire plus de validateur actif pour absence.
@@ -113,6 +128,24 @@ pub struct ValidatorRecord {
     /// `(signés, attendus)` des dernières époques closes, la plus récente en
     /// dernier ; au plus [`PRESENCE_EPOCHS`].
     pub presence_history: Vec<(u64, u64)>,
+    /// Récompense cumulée par unité de stake délégué depuis l'inscription,
+    /// multipliée par [`REWARD_SCALE`].
+    pub reward_index: u128,
+}
+
+/// Une délégation : montant et index de récompense au dernier règlement.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Delegation {
+    pub amount: Amount,
+    pub reward_index: u128,
+}
+
+/// Récompense due à `amount` de stake entre deux valeurs d'index.
+fn accrued(amount: Amount, from: u128, to: u128) -> Amount {
+    let v = u128::from(amount)
+        .checked_mul(to.saturating_sub(from))
+        .map_or(u128::MAX, |x| x / REWARD_SCALE);
+    Amount::try_from(v).unwrap_or(Amount::MAX)
 }
 
 impl ValidatorRecord {
@@ -141,14 +174,17 @@ impl ValidatorRecord {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Staking {
-    pub(crate) validators: BTreeMap<Address, ValidatorRecord>,
-    pub(crate) keys: BTreeMap<PublicKey, Address>,
-    /// `(délégant, opérateur) → montant`.
-    pub(crate) delegations: BTreeMap<(Address, Address), Amount>,
+    pub(crate) validators: SmtMap<Address, ValidatorRecord>,
+    /// Index dérivé des fiches (jamais encodé) : clé de consensus → opérateur.
+    pub(crate) keys: imbl::OrdMap<PublicKey, Address>,
+    /// `(délégant, opérateur) → délégation`.
+    pub(crate) delegations: SmtMap<(Address, Address), Delegation>,
+    /// Index dérivé (jamais encodé) : `(opérateur, délégant)`.
+    pub(crate) by_operator: imbl::OrdSet<(Address, Address)>,
     /// `(hauteur de restitution, bénéficiaire) → montant`.
-    pub(crate) unbonding: BTreeMap<(u64, Address), Amount>,
+    pub(crate) unbonding: SmtMap<(u64, Address), Amount>,
     /// Opérateurs actifs pour le prochain bloc, triés par adresse.
     pub(crate) active: Vec<Address>,
     /// Ensemble calculé pour le bloc d'après (délai de 2 blocs), avec les poids.
@@ -164,6 +200,179 @@ pub struct Staking {
     /// Réseaux d'essai : bascule immédiate à la fin de la phase, sans
     /// condition ni transition. Jamais utilisé par le protocole.
     pub(crate) instant_switch: bool,
+    /// Récompenses attribuées aux délégations, pas encore réglées.
+    pub(crate) owed: Amount,
+}
+
+/// Champs encodés de `Staking`, dans l'ordre (les index dérivés en sont
+/// absents et sont reconstruits au décodage).
+type StakingFields<'a> = (
+    &'a SmtMap<Address, ValidatorRecord>,
+    &'a SmtMap<(Address, Address), Delegation>,
+    &'a SmtMap<(u64, Address), Amount>,
+    &'a Vec<Address>,
+    &'a Option<Vec<(Address, u64)>>,
+    &'a BTreeMap<u64, ValidatorSet>,
+    &'a BTreeSet<Hash>,
+    bool,
+    Transition,
+    bool,
+    Amount,
+);
+
+impl Staking {
+    fn fields(&self) -> StakingFields<'_> {
+        (
+            &self.validators,
+            &self.delegations,
+            &self.unbonding,
+            &self.active,
+            &self.staged,
+            &self.set_history,
+            &self.evidence_seen,
+            self.dirty,
+            self.transition,
+            self.instant_switch,
+            self.owed,
+        )
+    }
+
+    /// Racine du staking : variables encodées, avec les racines des trois
+    /// tables à la place de leur contenu.
+    pub fn root(&self) -> Hash {
+        let globals = (
+            self.validators.root(),
+            self.delegations.root(),
+            self.unbonding.root(),
+            &self.active,
+            &self.staged,
+            &self.set_history,
+            &self.evidence_seen,
+            self.dirty,
+            self.transition,
+            self.instant_switch,
+            self.owed,
+        );
+        leyomi_crypto::hash_tagged(leyomi_crypto::Domain::State, &leyomi_core::encode(&globals))
+    }
+
+    /// Reconstruit les index dérivés à partir des tables.
+    fn rebuild_indexes(&mut self) {
+        self.keys = self
+            .validators
+            .iter()
+            .map(|(a, v)| (v.key.clone(), *a))
+            .collect();
+        self.by_operator = self.delegations.keys().map(|(d, o)| (*o, *d)).collect();
+    }
+
+    /// Écrit une délégation (montant nul : retirée) et tient l'index à jour.
+    pub(crate) fn put_delegation(&mut self, delegator: Address, operator: Address, d: Delegation) {
+        if d.amount == 0 {
+            self.delegations.remove(&(delegator, operator));
+            self.by_operator.remove(&(operator, delegator));
+        } else {
+            self.delegations.insert((delegator, operator), d);
+            self.by_operator.insert((operator, delegator));
+        }
+    }
+
+    /// Délégants d'un opérateur.
+    pub fn delegators_of(&self, operator: &Address) -> Vec<Address> {
+        let low = (*operator, Address::from_bytes([0; 20]));
+        let high = (*operator, Address::from_bytes([0xFF; 20]));
+        self.by_operator
+            .range(low..=high)
+            .map(|(_, d)| *d)
+            .collect()
+    }
+
+    /// Délégations d'un compte : `(opérateur, délégation)`.
+    pub fn delegations_of(&self, delegator: &Address) -> Vec<(Address, Delegation)> {
+        let low = (*delegator, Address::from_bytes([0; 20]));
+        let high = (*delegator, Address::from_bytes([0xFF; 20]));
+        self.delegations
+            .range(low..=high)
+            .map(|((_, o), d)| (*o, *d))
+            .collect()
+    }
+
+    /// Récompense due, non encore réglée, d'une délégation.
+    pub fn pending_reward(&self, delegator: &Address, operator: &Address) -> Amount {
+        let index = self.validators.get(operator).map_or(0, |v| v.reward_index);
+        self.delegations
+            .get(&(*delegator, *operator))
+            .map_or(0, |d| accrued(d.amount, d.reward_index, index))
+    }
+
+    /// Restitutions en cours d'un compte : `(hauteur de restitution, montant)`.
+    /// Parcourt toutes les restitutions (API seulement, hors consensus).
+    pub fn unbonding_of(&self, beneficiary: &Address) -> Vec<(u64, Amount)> {
+        self.unbonding
+            .iter()
+            .filter(|((_, a), _)| a == beneficiary)
+            .map(|((h, _), v)| (*h, *v))
+            .collect()
+    }
+
+    /// Récompenses attribuées aux délégations, pas encore réglées.
+    pub fn owed(&self) -> Amount {
+        self.owed
+    }
+}
+
+impl BorshSerialize for Staking {
+    fn serialize<W: std::io::Write>(&self, writer: &mut W) -> std::io::Result<()> {
+        BorshSerialize::serialize(&self.fields(), writer)
+    }
+}
+
+impl BorshDeserialize for Staking {
+    fn deserialize_reader<R: std::io::Read>(reader: &mut R) -> std::io::Result<Self> {
+        #[allow(clippy::type_complexity)]
+        let (
+            validators,
+            delegations,
+            unbonding,
+            active,
+            staged,
+            set_history,
+            evidence_seen,
+            dirty,
+            transition,
+            instant_switch,
+            owed,
+        ): (
+            SmtMap<Address, ValidatorRecord>,
+            SmtMap<(Address, Address), Delegation>,
+            SmtMap<(u64, Address), Amount>,
+            Vec<Address>,
+            Option<Vec<(Address, u64)>>,
+            BTreeMap<u64, ValidatorSet>,
+            BTreeSet<Hash>,
+            bool,
+            Transition,
+            bool,
+            Amount,
+        ) = BorshDeserialize::deserialize_reader(reader)?;
+        let mut s = Self {
+            validators,
+            keys: imbl::OrdMap::new(),
+            delegations,
+            by_operator: imbl::OrdSet::new(),
+            unbonding,
+            active,
+            staged,
+            set_history,
+            evidence_seen,
+            dirty,
+            transition,
+            instant_switch,
+            owed,
+        };
+        s.rebuild_indexes();
+        Ok(s)
+    }
 }
 
 /// Poids de vote maximal d'un validateur, en pourcentage du poids total
@@ -258,8 +467,7 @@ impl Staking {
     pub fn delegation(&self, delegator: &Address, operator: &Address) -> Amount {
         self.delegations
             .get(&(*delegator, *operator))
-            .copied()
-            .unwrap_or(0)
+            .map_or(0, |d| d.amount)
     }
 
     /// Opérateur d'une clé de consensus.
@@ -410,26 +618,6 @@ impl Staking {
         }
     }
 
-    /// Met en restitution toutes les délégations vers `operator`.
-    fn unbond_all(&mut self, operator: &Address, release: u64) -> Result<(), TxError> {
-        let entries: Vec<((Address, Address), Amount)> = self
-            .delegations
-            .iter()
-            .filter(|((_, o), _)| o == operator)
-            .map(|(k, v)| (*k, *v))
-            .collect();
-        for ((delegator, op), amount) in entries {
-            self.delegations.remove(&(delegator, op));
-            let slot = self.unbonding.entry((release, delegator)).or_insert(0);
-            *slot = slot.checked_add(amount).ok_or(TxError::Overflow)?;
-        }
-        if let Some(v) = self.validators.get_mut(operator) {
-            v.self_stake = 0;
-            v.delegated = 0;
-        }
-        Ok(())
-    }
-
     fn is_active(&self, operator: &Address) -> bool {
         self.active.binary_search(operator).is_ok()
     }
@@ -467,6 +655,7 @@ impl State {
                     presence_signed: 0,
                     presence_expected: 0,
                     presence_history: Vec::new(),
+                    reward_index: 0,
                 },
             );
         }
@@ -503,7 +692,7 @@ impl State {
                 continue;
             };
             let signed = u16::try_from(index).is_ok_and(|i| signers.contains(&i));
-            if let Some(v) = self.staking.validators.get_mut(&operator) {
+            self.staking.validators.update_existing(&operator, |v| {
                 v.epoch_expected = v.epoch_expected.saturating_add(1);
                 if signed {
                     v.epoch_signed = v.epoch_signed.saturating_add(1);
@@ -511,7 +700,7 @@ impl State {
                 } else {
                     v.missed_streak = v.missed_streak.saturating_add(1);
                 }
-            }
+            });
         }
         Ok(())
     }
@@ -558,17 +747,26 @@ impl State {
             }
             signers.insert(operator);
         }
-        if prev == 0 {
+        // La présence ne sert qu'à démarrer la bascule : une fois démarrée,
+        // on ne la compte plus (sinon chaque bloc réécrirait chaque fiche).
+        if prev == 0 || self.staking.transition != Transition::Waiting {
             return Ok(());
         }
-        for (operator, v) in self.staking.validators.iter_mut() {
-            if v.status != ValidatorStatus::Candidate || v.bootstrap {
-                continue;
-            }
-            v.presence_expected = v.presence_expected.saturating_add(1);
-            if signers.contains(operator) {
-                v.presence_signed = v.presence_signed.saturating_add(1);
-            }
+        let candidates: Vec<Address> = self
+            .staking
+            .validators
+            .iter()
+            .filter(|(_, v)| v.status == ValidatorStatus::Candidate && !v.bootstrap)
+            .map(|(a, _)| *a)
+            .collect();
+        for operator in candidates {
+            let signed = signers.contains(&operator);
+            self.staking.validators.update_existing(&operator, |v| {
+                v.presence_expected = v.presence_expected.saturating_add(1);
+                if signed {
+                    v.presence_signed = v.presence_signed.saturating_add(1);
+                }
+            });
         }
         Ok(())
     }
@@ -661,12 +859,12 @@ impl State {
             if remaining <= MIN_ACTIVE_VALIDATORS {
                 break;
             }
-            if let Some(v) = self.staking.validators.get_mut(&operator) {
+            self.staking.validators.update_existing(&operator, |v| {
                 v.status = ValidatorStatus::Jailed { since: height };
                 v.jailed_this_epoch = true;
-                remaining = remaining.saturating_sub(1);
-                self.staking.dirty = true;
-            }
+            });
+            remaining = remaining.saturating_sub(1);
+            self.staking.dirty = true;
         }
     }
 
@@ -680,8 +878,7 @@ impl State {
             .collect();
         for key in due {
             let amount = self.staking.unbonding.remove(&key).unwrap_or(0);
-            let a = self.accounts.entry(key.1).or_default();
-            a.balance = a.balance.checked_add(amount).ok_or("dépassement")?;
+            self.accounts.credit(&key.1, amount).ok_or("dépassement")?;
         }
         Ok(())
     }
@@ -713,16 +910,11 @@ impl State {
             .filter_map(|a| self.staking.validators.get(a))
             .map(|v| u128::from(v.total_stake()))
             .sum();
+        // Chaque validateur éligible reçoit sa part du pot : la commission
+        // est versée à l'opérateur, le reste est attribué à ses délégations
+        // par l'index cumulé (réglé plus tard, délégation par délégation).
         let mut paid: Amount = 0;
         if total > 0 {
-            let mut by_operator: BTreeMap<Address, Vec<(Address, Amount)>> = BTreeMap::new();
-            for ((delegator, operator), amount) in &self.staking.delegations {
-                by_operator
-                    .entry(*operator)
-                    .or_default()
-                    .push((*delegator, *amount));
-            }
-            let mut credits: Vec<(Address, Amount)> = Vec::new();
             for operator in &eligible {
                 let Some(v) = self.staking.validators.get(operator) else {
                     continue;
@@ -730,22 +922,31 @@ impl State {
                 let stake = v.total_stake();
                 let share = pro_rata(pot, u128::from(stake), total);
                 let commission = pro_rata(share, u128::from(v.commission_bps), 10_000);
-                credits.push((*operator, commission));
                 let rest = share.saturating_sub(commission);
-                for (delegator, amount) in by_operator.get(operator).into_iter().flatten() {
-                    credits.push((
-                        *delegator,
-                        pro_rata(rest, u128::from(*amount), u128::from(stake)),
-                    ));
+                let step = u128::from(rest)
+                    .saturating_mul(REWARD_SCALE)
+                    .checked_div(u128::from(stake))
+                    .unwrap_or(0);
+                // Part réellement attribuée (arrondie vers le bas) : le reste
+                // retourne au réservoir avec ce qui n'est pas versé.
+                let attributed = accrued(stake, 0, step);
+                self.staking.validators.update_existing(operator, |v| {
+                    v.reward_index = v.reward_index.saturating_add(step);
+                });
+                if commission > 0 {
+                    self.accounts
+                        .credit(operator, commission)
+                        .ok_or("dépassement")?;
                 }
-            }
-            for (address, amount) in credits {
-                if amount == 0 {
-                    continue;
-                }
-                let a = self.accounts.entry(address).or_default();
-                a.balance = a.balance.checked_add(amount).ok_or("dépassement")?;
-                paid = paid.checked_add(amount).ok_or("dépassement")?;
+                self.staking.owed = self
+                    .staking
+                    .owed
+                    .checked_add(attributed)
+                    .ok_or("dépassement")?;
+                paid = paid
+                    .checked_add(commission)
+                    .and_then(|p| p.checked_add(attributed))
+                    .ok_or("dépassement")?;
             }
         }
         // Ce qui n'est pas versé retourne au réservoir.
@@ -780,19 +981,36 @@ impl State {
         // en vigueur, mesurée avant la remise à zéro des compteurs.
         let staked_ready = self.staked_present_quorum(height);
 
-        for v in self.staking.validators.values_mut() {
-            v.epoch_signed = 0;
-            v.epoch_expected = 0;
-            v.jailed_this_epoch = false;
-            if !v.bootstrap {
-                v.presence_history
-                    .push((v.presence_signed, v.presence_expected));
-                if v.presence_history.len() > PRESENCE_EPOCHS {
-                    v.presence_history.remove(0);
+        // Remise à zéro des compteurs : seules les fiches qui ont bougé sont
+        // réécrites (après la bascule, la présence n'est plus suivie).
+        let waiting = self.staking.transition == Transition::Waiting;
+        let touched: Vec<Address> = self
+            .staking
+            .validators
+            .iter()
+            .filter(|(_, v)| {
+                v.epoch_signed != 0
+                    || v.epoch_expected != 0
+                    || v.jailed_this_epoch
+                    || (!v.bootstrap && (waiting || v.presence_expected != 0))
+            })
+            .map(|(a, _)| *a)
+            .collect();
+        for operator in touched {
+            self.staking.validators.update_existing(&operator, |v| {
+                v.epoch_signed = 0;
+                v.epoch_expected = 0;
+                v.jailed_this_epoch = false;
+                if !v.bootstrap {
+                    v.presence_history
+                        .push((v.presence_signed, v.presence_expected));
+                    if v.presence_history.len() > PRESENCE_EPOCHS {
+                        v.presence_history.remove(0);
+                    }
+                    v.presence_signed = 0;
+                    v.presence_expected = 0;
                 }
-                v.presence_signed = 0;
-                v.presence_expected = 0;
-            }
+            });
         }
         if height > self.phase_end && !self.staking.instant_switch {
             self.advance_transition(staked_ready);
@@ -852,19 +1070,25 @@ impl State {
                         presence_signed: 0,
                         presence_expected: 0,
                         presence_history: Vec::new(),
+                        reward_index: 0,
                     },
                 );
-                Ok(StakeDebit::None)
+                // L'inscription engage aussitôt le stake propre minimal : une
+                // fiche a un coût, la liste des validateurs ne peut pas être
+                // gonflée pour le prix des frais.
+                self.add_delegation(sender, sender, MIN_VALIDATOR_STAKE)?;
+                Ok(StakeDebit::Amount(MIN_VALIDATOR_STAKE))
             }
             TxBody::UpdateValidatorInfo {
                 info,
                 commission_bps,
             } => {
                 let epoch = epoch_of(height);
-                let v = self
+                let mut v = self
                     .staking
                     .validators
-                    .get_mut(sender)
+                    .get(sender)
+                    .cloned()
                     .ok_or(TxError::Malformed("pas de validateur à ce nom"))?;
                 if v.status == ValidatorStatus::Banned || !info_is_valid(info) {
                     return Err(TxError::Malformed("fiche invalide ou validateur exclu"));
@@ -888,36 +1112,33 @@ impl State {
                     v.commission_epoch = epoch;
                 }
                 v.info = info.clone();
+                self.staking.validators.insert(*sender, v);
                 Ok(StakeDebit::None)
             }
             TxBody::Delegate { validator, amount } => {
-                if *amount == 0 {
-                    return Err(TxError::Malformed("montant nul"));
+                if *amount < MIN_DELEGATION {
+                    return Err(TxError::Malformed("délégation inférieure à 1 pièce"));
                 }
                 let operator = *self
                     .staking
                     .keys
                     .get(validator)
                     .ok_or(TxError::Malformed("validateur inconnu"))?;
-                let v = self
+                let status = self
                     .staking
                     .validators
-                    .get_mut(&operator)
-                    .ok_or(TxError::Malformed("validateur inconnu"))?;
-                if matches!(v.status, ValidatorStatus::Left | ValidatorStatus::Banned) {
+                    .get(&operator)
+                    .ok_or(TxError::Malformed("validateur inconnu"))?
+                    .status;
+                if matches!(status, ValidatorStatus::Left | ValidatorStatus::Banned) {
                     return Err(TxError::Malformed("validateur parti ou exclu"));
                 }
-                if operator == *sender {
-                    v.self_stake = v.self_stake.checked_add(*amount).ok_or(TxError::Overflow)?;
-                } else {
-                    v.delegated = v.delegated.checked_add(*amount).ok_or(TxError::Overflow)?;
+                if !self.staking.delegations.contains_key(&(*sender, operator))
+                    && self.staking.delegations_of(sender).len() >= MAX_DELEGATIONS_PER_ACCOUNT
+                {
+                    return Err(TxError::Malformed("trop de délégations pour ce compte"));
                 }
-                let slot = self
-                    .staking
-                    .delegations
-                    .entry((*sender, operator))
-                    .or_insert(0);
-                *slot = slot.checked_add(*amount).ok_or(TxError::Overflow)?;
+                self.add_delegation(sender, &operator, *amount)?;
                 Ok(StakeDebit::Amount(*amount))
             }
             TxBody::Undelegate { validator, amount } => {
@@ -929,38 +1150,68 @@ impl State {
                     .keys
                     .get(validator)
                     .ok_or(TxError::Malformed("validateur inconnu"))?;
-                let current = self.staking.delegation(sender, &operator);
+                self.settle(sender, &operator)?;
+                let current = self
+                    .staking
+                    .delegations
+                    .get(&(*sender, operator))
+                    .copied()
+                    .unwrap_or_default();
                 let left = current
+                    .amount
                     .checked_sub(*amount)
                     .ok_or(TxError::Malformed("délégation insuffisante"))?;
-                if left == 0 {
-                    self.staking.delegations.remove(&(*sender, operator));
-                } else {
-                    self.staking.delegations.insert((*sender, operator), left);
+                if left != 0 && left < MIN_DELEGATION {
+                    return Err(TxError::Malformed(
+                        "il resterait moins d'1 pièce : tout retirer",
+                    ));
                 }
-                if let Some(v) = self.staking.validators.get_mut(&operator) {
-                    if operator == *sender {
+                self.staking.put_delegation(
+                    *sender,
+                    operator,
+                    Delegation {
+                        amount: left,
+                        reward_index: current.reward_index,
+                    },
+                );
+                let own = operator == *sender;
+                self.staking.validators.update_existing(&operator, |v| {
+                    if own {
                         v.self_stake = v.self_stake.saturating_sub(*amount);
                     } else {
                         v.delegated = v.delegated.saturating_sub(*amount);
                     }
-                }
-                let slot = self
-                    .staking
-                    .unbonding
-                    .entry((release, *sender))
-                    .or_insert(0);
-                *slot = slot.checked_add(*amount).ok_or(TxError::Overflow)?;
+                });
+                self.add_unbonding(release, sender, *amount)?;
                 if self.staking.is_active(&operator) {
                     self.staking.dirty = true;
                 }
                 Ok(StakeDebit::None)
             }
+            TxBody::ClaimRewards => {
+                let operators: Vec<Address> = self
+                    .staking
+                    .delegations_of(sender)
+                    .into_iter()
+                    .map(|(o, _)| o)
+                    .collect();
+                let mut claimed: Amount = 0;
+                for operator in operators {
+                    claimed = claimed
+                        .checked_add(self.settle(sender, &operator)?)
+                        .ok_or(TxError::Overflow)?;
+                }
+                if claimed == 0 {
+                    return Err(TxError::Malformed("aucune récompense à réclamer"));
+                }
+                Ok(StakeDebit::None)
+            }
             TxBody::Unjail => {
-                let v = self
+                let mut v = self
                     .staking
                     .validators
-                    .get_mut(sender)
+                    .get(sender)
+                    .cloned()
                     .ok_or(TxError::Malformed("pas de validateur à ce nom"))?;
                 let ValidatorStatus::Jailed { since } = v.status else {
                     return Err(TxError::Malformed("validateur non mis à l'écart"));
@@ -973,29 +1224,31 @@ impl State {
                 }
                 v.status = ValidatorStatus::Candidate;
                 v.missed_streak = 0;
+                self.staking.validators.insert(*sender, v);
                 Ok(StakeDebit::None)
             }
             TxBody::Leave => {
-                let v = self
+                let status = self
                     .staking
                     .validators
-                    .get_mut(sender)
-                    .ok_or(TxError::Malformed("pas de validateur à ce nom"))?;
-                if matches!(v.status, ValidatorStatus::Left | ValidatorStatus::Banned) {
+                    .get(sender)
+                    .ok_or(TxError::Malformed("pas de validateur à ce nom"))?
+                    .status;
+                if matches!(status, ValidatorStatus::Left | ValidatorStatus::Banned) {
                     return Err(TxError::Malformed("validateur déjà parti ou exclu"));
                 }
-                v.status = ValidatorStatus::Left;
-                self.staking.unbond_all(sender, release)?;
+                self.staking
+                    .validators
+                    .update_existing(sender, |v| v.status = ValidatorStatus::Left);
+                self.unbond_all(sender, release)?;
                 self.staking.dirty = true;
                 Ok(StakeDebit::None)
             }
             TxBody::SignalUpgrade { version } => {
-                let v = self
-                    .staking
+                self.staking
                     .validators
-                    .get_mut(sender)
+                    .update_existing(sender, |v| v.signaled_version = *version)
                     .ok_or(TxError::Malformed("pas de validateur à ce nom"))?;
-                v.signaled_version = *version;
                 Ok(StakeDebit::None)
             }
             TxBody::ReportEquivocation { evidence } => {
@@ -1046,9 +1299,24 @@ impl State {
             .get(key)
             .ok_or(TxError::Malformed("validateur inconnu"))?;
 
-        // Stake propre, délégué ou en restitution.
-        let mut slashed = self.staking.delegation(&operator, &operator);
-        self.staking.delegations.remove(&(operator, operator));
+        // Stake propre, y compris en restitution. Ses récompenses non
+        // réglées sont perdues (fondues avec le reste).
+        let own = self
+            .staking
+            .delegations
+            .get(&(operator, operator))
+            .copied()
+            .unwrap_or_default();
+        let index = self
+            .staking
+            .validators
+            .get(&operator)
+            .map_or(0, |v| v.reward_index);
+        let forfeited = accrued(own.amount, own.reward_index, index).min(self.staking.owed);
+        self.staking.owed = self.staking.owed.saturating_sub(forfeited);
+        let mut slashed = own.amount.checked_add(forfeited).ok_or(TxError::Overflow)?;
+        self.staking
+            .put_delegation(operator, operator, Delegation::default());
         let pending: Vec<(u64, Address)> = self
             .staking
             .unbonding
@@ -1060,44 +1328,167 @@ impl State {
             let amount = self.staking.unbonding.remove(&k).unwrap_or(0);
             slashed = slashed.checked_add(amount).ok_or(TxError::Overflow)?;
         }
-        // Délégants : 1 % de leur délégation, pour inciter à bien choisir.
-        let delegations: Vec<(Address, Amount)> = self
-            .staking
-            .delegations
-            .iter()
-            .filter(|((_, o), _)| *o == operator)
-            .map(|((d, _), a)| (*d, *a))
-            .collect();
-        for (delegator, amount) in delegations {
-            let cut = pro_rata(amount, DELEGATOR_SLASH_PERCENT, 100);
-            self.staking
+        // Délégants : récompenses réglées, puis 1 % de leur délégation
+        // confisqué, pour inciter à bien choisir.
+        for delegator in self.staking.delegators_of(&operator) {
+            self.settle(&delegator, &operator)?;
+            let d = self
+                .staking
                 .delegations
-                .insert((delegator, operator), amount.saturating_sub(cut));
+                .get(&(delegator, operator))
+                .copied()
+                .unwrap_or_default();
+            let cut = pro_rata(d.amount, DELEGATOR_SLASH_PERCENT, 100);
+            self.staking.put_delegation(
+                delegator,
+                operator,
+                Delegation {
+                    amount: d.amount.saturating_sub(cut),
+                    reward_index: d.reward_index,
+                },
+            );
             slashed = slashed.checked_add(cut).ok_or(TxError::Overflow)?;
         }
+        self.unbond_all(&operator, height.saturating_add(UNBONDING_BLOCKS))?;
         self.staking
-            .unbond_all(&operator, height.saturating_add(UNBONDING_BLOCKS))?;
-        if let Some(v) = self.staking.validators.get_mut(&operator) {
-            v.status = ValidatorStatus::Banned;
-        }
+            .validators
+            .update_existing(&operator, |v| v.status = ValidatorStatus::Banned);
         self.staking.evidence_seen.insert(id);
         self.staking.dirty = true;
 
         let reward = pro_rata(slashed, REPORTER_REWARD_PERCENT, 100);
         let melted = slashed.saturating_sub(reward);
-        let a = self.accounts.entry(*reporter).or_default();
-        a.balance = a.balance.checked_add(reward).ok_or(TxError::Overflow)?;
+        self.accounts
+            .credit(reporter, reward)
+            .ok_or(TxError::Overflow)?;
         self.supply = self.supply.checked_sub(melted).ok_or(TxError::Overflow)?;
         Ok(())
     }
 
-    /// Stake total bloqué : délégations et restitutions en cours.
+    /// Stake total bloqué : délégations, restitutions en cours et
+    /// récompenses attribuées non réglées.
     pub(crate) fn locked_stake(&self) -> Option<Amount> {
         self.staking
             .delegations
             .values()
-            .chain(self.staking.unbonding.values())
-            .try_fold(0u64, |acc, v| acc.checked_add(*v))
+            .map(|d| d.amount)
+            .chain(self.staking.unbonding.values().copied())
+            .try_fold(self.staking.owed, |acc, v| acc.checked_add(v))
+    }
+
+    /// Règle une délégation : verse au délégant la récompense accumulée
+    /// depuis le dernier règlement. Renvoie le montant versé.
+    pub(crate) fn settle(
+        &mut self,
+        delegator: &Address,
+        operator: &Address,
+    ) -> Result<Amount, TxError> {
+        let Some(d) = self
+            .staking
+            .delegations
+            .get(&(*delegator, *operator))
+            .copied()
+        else {
+            return Ok(0);
+        };
+        let index = self
+            .staking
+            .validators
+            .get(operator)
+            .map_or(d.reward_index, |v| v.reward_index);
+        if index == d.reward_index {
+            return Ok(0);
+        }
+        let due = accrued(d.amount, d.reward_index, index).min(self.staking.owed);
+        self.staking.put_delegation(
+            *delegator,
+            *operator,
+            Delegation {
+                amount: d.amount,
+                reward_index: index,
+            },
+        );
+        if due > 0 {
+            self.staking.owed = self.staking.owed.saturating_sub(due);
+            self.accounts
+                .credit(delegator, due)
+                .ok_or(TxError::Overflow)?;
+        }
+        Ok(due)
+    }
+
+    /// Ajoute `amount` à une délégation (réglée d'abord) et au stake du
+    /// validateur.
+    fn add_delegation(
+        &mut self,
+        delegator: &Address,
+        operator: &Address,
+        amount: Amount,
+    ) -> Result<(), TxError> {
+        self.settle(delegator, operator)?;
+        let index = self
+            .staking
+            .validators
+            .get(operator)
+            .map_or(0, |v| v.reward_index);
+        let current = self.staking.delegation(delegator, operator);
+        let total = current.checked_add(amount).ok_or(TxError::Overflow)?;
+        let mut record = self
+            .staking
+            .validators
+            .get(operator)
+            .cloned()
+            .ok_or(TxError::Malformed("validateur inconnu"))?;
+        if delegator == operator {
+            record.self_stake = record
+                .self_stake
+                .checked_add(amount)
+                .ok_or(TxError::Overflow)?;
+        } else {
+            record.delegated = record
+                .delegated
+                .checked_add(amount)
+                .ok_or(TxError::Overflow)?;
+        }
+        self.staking.validators.insert(*operator, record);
+        self.staking.put_delegation(
+            *delegator,
+            *operator,
+            Delegation {
+                amount: total,
+                reward_index: index,
+            },
+        );
+        Ok(())
+    }
+
+    fn add_unbonding(&mut self, release: u64, to: &Address, amount: Amount) -> Result<(), TxError> {
+        let current = self
+            .staking
+            .unbonding
+            .get(&(release, *to))
+            .copied()
+            .unwrap_or(0);
+        let total = current.checked_add(amount).ok_or(TxError::Overflow)?;
+        self.staking.unbonding.insert((release, *to), total);
+        Ok(())
+    }
+
+    /// Met en restitution toutes les délégations vers `operator`, après
+    /// avoir réglé leurs récompenses.
+    fn unbond_all(&mut self, operator: &Address, release: u64) -> Result<(), TxError> {
+        for delegator in self.staking.delegators_of(operator) {
+            self.settle(&delegator, operator)?;
+            let amount = self.staking.delegation(&delegator, operator);
+            self.staking
+                .put_delegation(delegator, *operator, Delegation::default());
+            self.add_unbonding(release, &delegator, amount)?;
+        }
+        self.staking.validators.update_existing(operator, |v| {
+            v.self_stake = 0;
+            v.delegated = 0;
+        });
+        Ok(())
     }
 }
 

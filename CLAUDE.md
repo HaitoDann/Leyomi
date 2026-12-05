@@ -52,6 +52,7 @@ Monnaie minimaliste en Rust : une seule fonction, envoyer de la valeur.
 | `leyomi-pow` | RandomX (crate `randomx-rs`, C++ : il faut CMake et un compilateur C++) : vérification en mode léger et minage |
 | `leyomi-node` | Nœud : genèse JSON, stockage redb (blocs, certificats, instantanés, garde et verrou de consensus), chaîne, mempool, réseau libp2p **ouvert** (gossip, rattrapage, instantané), boucle de consensus, soumission automatique des preuves d'équivoque, API HTTP et explorateur (`--api`), client de test ; commandes `devnet`, `run`, `info`, `new-key`, `mine`, `send` |
 | `leyomi-wallet` | Portefeuille de bureau : page locale sur 127.0.0.1 (jeton aléatoire), phrase de 12 mots chiffrée, comptes dérivés, envoi avec aperçu, mineur RandomX multicœur, délégation |
+| `wallet-app/` | Application de bureau Tauri 2 (hors workspace, son propre `Cargo.lock`) : fenêtre autour du serveur de `leyomi-wallet`, navigation limitée à 127.0.0.1, aucune commande Tauri exposée. Installeurs par `.github/workflows/wallet.yml` |
 | `leyomi-keystore` | Fichiers de clés chiffrés ; mot de passe par `LEYOMI_KEY_PASSWORD` ou fichier |
 
 ## 4. Commandes
@@ -75,7 +76,11 @@ leyomi-node info --genesis net/genesis.json --data-dir net/d1
 leyomi-node new-key --out alice.json
 leyomi-node mine --api 127.0.0.1:8545 --address ley1…
 leyomi-node send --api 127.0.0.1:8545 --key alice.json --to ley1… --amount 12,5
+leyomi-node register-validator --api 127.0.0.1:8545 --key validateur.json --name Nom   # inscription (engage 10 000 pièces)
+leyomi-node claim --api 127.0.0.1:8545 --key alice.json   # réclame les récompenses de délégation
+leyomi-node load --api 127.0.0.1:8545 --key charge.json --accounts 200 --tps 50 --duration 120   # test de charge
 leyomi-wallet                       # portefeuille : ouvre le navigateur (--dir, --port, --no-browser)
+cd wallet-app && cargo tauri build  # application de bureau (Linux : libwebkit2gtk-4.1-dev)
 ```
 
 ## 5. Conventions
@@ -83,7 +88,8 @@ leyomi-wallet                       # portefeuille : ouvre le navigateur (--dir,
 - **Publication** : le workflow `release.yml` construit les binaires Linux,
   Windows et macOS et les joint à une release GitHub (GitHub, Releases,
   Draft, tag `vX.Y.Z` sur `main`, Publish). La version est dans `Cargo.toml`.
-- Guides : `docs/TESTNET-LOCAL.md` (en local), `docs/DEPLOYER-PROXMOX.md`
+- Guides : `docs/TESTNET-LOCAL.md` (en local), `docs/TESTNET-AMIS.md`
+  (testnet ouvert, bascule en ≈ 9 jours, test de charge), `docs/DEPLOYER-PROXMOX.md`
   (remplace VinX sur les mêmes conteneurs et **les mêmes ports** : 26656
   pour le réseau, 127.0.0.1:8545 pour l'API ; service `leyomi`),
   `docs/EXERCICES-DE-PANNE.md`.
@@ -98,10 +104,23 @@ leyomi-wallet                       # portefeuille : ouvre le navigateur (--dir,
 
 ## 6. Points d'attention connus
 
-- `apply_block` clone tout l'état pour être atomique, et `state_root`
-  recalcule la racine de tous les comptes : simple et correct, mais en O(n).
-  À remplacer par un arbre de Merkle incrémental et un journal de
-  modifications au lot 5 (nœud).
+- Comptes : `Accounts` (`leyomi-state/src/accounts.rs`), table persistante
+  `imbl` à copie en O(1) et arbre de Merkle creux (SPEC §9) mis à jour à
+  chaque écriture : racine en O(1), écriture en O(log n). Depuis 0.3.0 ;
+  les réseaux antérieurs sont incompatibles (nouvelle genèse).
+  `tests/root_compat.rs` fige racine et encodage. Mesures : `cargo test -q
+  --release -p leyomi-state --test perf -- --ignored --nocapture`.
+- Staking (même mécanisme, `smt.rs`) : fiches, délégations et restitutions
+  en `SmtMap` ; index dérivés jamais encodés (`keys`, `by_operator`),
+  reconstruits au décodage. Récompenses par **index cumulé**
+  (`reward_index`, échelle 10¹⁸) : la fin d'époque est en O(validateurs) ;
+  une délégation se règle par `settle` (`ClaimRewards`, `Delegate`,
+  `Undelegate`, `Leave`, sanction). `owed` (attribué, non réglé) entre dans
+  l'invariant. Toute écriture d'une fiche passe par `insert` /
+  `update_existing` (jamais de `get_mut`) pour tenir la racine à jour.
+- Inscription : engage d'office 10 000 pièces ; délégation ≥ 1 pièce ;
+  32 délégations au plus par compte ; présence comptée seulement tant que
+  la bascule n'a pas démarré.
 - Le vote est pondéré : `ValidatorSet` (clés et poids) dans `leyomi-core`.
   Phase 1 : poids 1 ; phase 2 : stake total en pièces, figé à chaque calcul
   de l'ensemble, plafonné à 15 % du total (poids égaux sous 7 validateurs,
@@ -125,8 +144,14 @@ leyomi-wallet                       # portefeuille : ouvre le navigateur (--dir,
 - Une part est vérifiée par RandomX à son arrivée ; `CachedPow` mémoïse les
   empreintes, et `Chain` garde l'état résultant du dernier bloc vérifié (clé :
   empreinte du bloc **entier**, jamais de l'en-tête seul).
-- `mine`, `send` et `new-key` restent des outils de test en ligne de
-  commande ; le portefeuille est `leyomi-wallet`.
+- `mine`, `send`, `new-key`, `register-validator`, `claim` et `load` restent des
+  outils de test en ligne de commande ; le portefeuille est `leyomi-wallet`
+  (navigateur) ou `wallet-app` (fenêtre). Le portefeuille joint un nœud en
+  `hôte:port` (HTTP) ou `https://…` (ureq, rustls).
+- Charge mesurée (devnet local, 4 validateurs sur 4 cœurs, blocs d'1 s) :
+  1 000 tx/s incluses sans refus. Pas de latence réseau : plafond optimiste.
+- `bascule.rs` dépend du temps réel : il échoue sur une machine saturée
+  (vu pendant une compilation parallèle). Le lancer seul.
 - Portefeuille : comptes dérivés par `BLAKE3-derive_key("Leyomi portefeuille
   v1 compte ed25519", graine BIP-39 ‖ i)` ; ne jamais changer cette chaîne,
   sinon les mêmes 12 mots ne redonnent plus les mêmes comptes.

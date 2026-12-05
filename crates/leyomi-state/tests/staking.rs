@@ -15,7 +15,8 @@ use leyomi_core::{
 };
 use leyomi_crypto::{Domain, KeyPair, hash_tagged_parts};
 use leyomi_state::staking::{
-    ABSENCE_JAIL_BLOCKS, EPOCH_BLOCKS, JAIL_MIN_BLOCKS, MIN_VALIDATOR_STAKE, UNBONDING_BLOCKS,
+    ABSENCE_JAIL_BLOCKS, EPOCH_BLOCKS, JAIL_MIN_BLOCKS, MAX_DELEGATIONS_PER_ACCOUNT,
+    MIN_VALIDATOR_STAKE, UNBONDING_BLOCKS,
 };
 use leyomi_state::{BlockError, BlockInput, PowHasher, State, TxError, ValidatorStatus};
 use std::collections::{BTreeMap, BTreeSet};
@@ -126,6 +127,15 @@ impl Net {
         tx.sign(k, first)
     }
 
+    /// Annule le dernier nonce pris pour `k` (transaction refusée).
+    fn nonce_back(&mut self, k: &KeyPair) {
+        let addr = Self::addr(k);
+        *self.nonces.get_mut(&addr).unwrap() -= 1;
+        if self.s.account(&addr).is_none_or(|a| a.key.is_none()) {
+            self.known.remove(&addr);
+        }
+    }
+
     /// Applique le bloc suivant, avec un certificat signé par les présents.
     fn step(&mut self, txs: &[SignedTransaction]) -> Result<(), BlockError> {
         let h = self.s.height + 1;
@@ -187,7 +197,8 @@ impl Net {
         }
     }
 
-    /// Inscrit un validateur doté de `coins` pièces et lui fait déléguer `stake`.
+    /// Inscrit un validateur doté de `coins` pièces, avec un stake propre
+    /// final de `stake` pièces (l'inscription en engage déjà 10 000).
     fn join(&mut self, name: &str, coins: u64, stake: u64) -> KeyPair {
         let k = KeyPair::generate();
         self.keys.insert(k.public_key(), k.clone());
@@ -202,14 +213,26 @@ impl Net {
                 max_commission_bps: 2_000,
             },
         );
-        let del = self.tx(
-            &k,
-            TxBody::Delegate {
-                validator: k.public_key(),
-                amount: stake * UNITS_PER_COIN,
-            },
-        );
-        self.step(&[reg, del]).unwrap();
+        let min = MIN_VALIDATOR_STAKE / UNITS_PER_COIN;
+        let mut txs = vec![reg];
+        if stake > min {
+            txs.push(self.tx(
+                &k,
+                TxBody::Delegate {
+                    validator: k.public_key(),
+                    amount: (stake - min) * UNITS_PER_COIN,
+                },
+            ));
+        } else if stake < min {
+            txs.push(self.tx(
+                &k,
+                TxBody::Undelegate {
+                    validator: k.public_key(),
+                    amount: (min - stake) * UNITS_PER_COIN,
+                },
+            ));
+        }
+        self.step(&txs).unwrap();
         k
     }
 }
@@ -360,8 +383,17 @@ fn forge_is_shared_at_epoch_end_with_commission_and_availability() {
     let supply_before_epoch = net.s.supply();
     net.run_to(EPOCH_BLOCKS);
 
-    let gain = |i: usize, n: &Net| n.s.balance(&Net::addr(&vals[i])) - before[i];
-    let alice_gain = net.s.balance(&Net::addr(&alice)) - alice_before;
+    // Commission versée tout de suite ; part des délégations (y compris le
+    // stake propre) attribuée, à réclamer.
+    let gain = |i: usize, n: &Net| {
+        let a = Net::addr(&vals[i]);
+        n.s.balance(&a) - before[i] + n.s.staking().pending_reward(&a, &a)
+    };
+    let alice_gain = net.s.balance(&Net::addr(&alice)) - alice_before
+        + net
+            .s
+            .staking()
+            .pending_reward(&Net::addr(&alice), &Net::addr(&vals[0]));
     // v0 : stake 20 000 (10 000 propres + 10 000 d'Alice), commission 5 %.
     // v1 : stake 10 000. v0 reçoit donc environ le double de v1 en tout.
     assert!(gain(1, &net) > 0);
@@ -376,6 +408,29 @@ fn forge_is_shared_at_epoch_end_with_commission_and_availability() {
     assert_eq!(gain(4, &net), 0);
     assert!(net.s.pending_rewards() == 0);
     let _ = supply_before_epoch;
+    // Alice réclame : elle reçoit exactement sa part, moins les frais.
+    let due = net
+        .s
+        .staking()
+        .pending_reward(&Net::addr(&alice), &Net::addr(&vals[0]));
+    assert!(due > 0);
+    let owed = net.s.staking().owed();
+    let balance = net.s.balance(&Net::addr(&alice));
+    let claim = net.tx(&alice, TxBody::ClaimRewards);
+    let fee = claim.tx.fee;
+    net.step(&[claim]).unwrap();
+    assert_eq!(net.s.balance(&Net::addr(&alice)), balance + due - fee);
+    assert_eq!(net.s.staking().owed(), owed - due);
+    assert_eq!(
+        net.s
+            .staking()
+            .pending_reward(&Net::addr(&alice), &Net::addr(&vals[0])),
+        0
+    );
+    // Rien de plus à réclamer : refusé.
+    let again = net.tx(&alice, TxBody::ClaimRewards);
+    assert!(net.step(&[again]).is_err());
+    net.nonce_back(&alice);
     // v4 a été mis à l'écart après 1 000 absences : 2 sur 4 actifs, pas assez.
     assert!(matches!(
         net.s
@@ -923,4 +978,187 @@ fn transition_waits_while_stakers_are_absent() {
         net.s.staking().transition(),
         Transition::Step(k) if k >= 2
     ));
+}
+
+#[test]
+fn registration_locks_the_minimum_self_stake() {
+    let (mut net, _) = Net::new(4, 1_000);
+    // 9 000 pièces : pas de quoi engager 10 000.
+    let poor = KeyPair::generate();
+    net.keys.insert(poor.public_key(), poor.clone());
+    net.s
+        .credit_for_tests(&Net::addr(&poor), 9_000 * UNITS_PER_COIN);
+    let reg = net.tx(
+        &poor,
+        TxBody::RegisterValidator {
+            key: poor.public_key(),
+            info: info("pauvre"),
+            commission_bps: 500,
+            max_commission_bps: 2_000,
+        },
+    );
+    assert!(matches!(
+        net.step(&[reg]),
+        Err(BlockError::InvalidTx {
+            error: TxError::InsufficientBalance,
+            ..
+        })
+    ));
+    net.nonce_back(&poor);
+    // 20 000 pièces : 10 000 engagées d'office.
+    let k = KeyPair::generate();
+    net.keys.insert(k.public_key(), k.clone());
+    let a = Net::addr(&k);
+    net.s.credit_for_tests(&a, 20_000 * UNITS_PER_COIN);
+    let reg = net.tx(
+        &k,
+        TxBody::RegisterValidator {
+            key: k.public_key(),
+            info: info("v"),
+            commission_bps: 500,
+            max_commission_bps: 2_000,
+        },
+    );
+    let fee = reg.tx.fee;
+    net.step(&[reg]).unwrap();
+    assert_eq!(
+        net.s.balance(&a),
+        20_000 * UNITS_PER_COIN - MIN_VALIDATOR_STAKE - fee
+    );
+    let v = net.s.staking().validator(&a).unwrap();
+    assert_eq!(v.self_stake, MIN_VALIDATOR_STAKE);
+    assert_eq!(net.s.staking().delegation(&a, &a), MIN_VALIDATOR_STAKE);
+    assert!(net.s.check_invariant());
+}
+
+#[test]
+fn delegation_minimum_and_per_account_limit() {
+    let (mut net, _) = Net::new(4, 1_000);
+    let vals: Vec<KeyPair> = (0..=MAX_DELEGATIONS_PER_ACCOUNT)
+        .map(|i| net.join(&format!("v{i}"), 20_000, 10_000))
+        .collect();
+    let alice = KeyPair::generate();
+    net.s
+        .credit_for_tests(&Net::addr(&alice), 1_000 * UNITS_PER_COIN);
+    // Moins d'1 pièce : refusé.
+    let dust = net.tx(
+        &alice,
+        TxBody::Delegate {
+            validator: vals[0].public_key(),
+            amount: UNITS_PER_COIN / 2,
+        },
+    );
+    assert!(net.step(&[dust]).is_err());
+    net.nonce_back(&alice);
+    // 32 validateurs différents : accepté ; le 33e : refusé.
+    for v in &vals[..MAX_DELEGATIONS_PER_ACCOUNT] {
+        let d = net.tx(
+            &alice,
+            TxBody::Delegate {
+                validator: v.public_key(),
+                amount: UNITS_PER_COIN,
+            },
+        );
+        net.step(&[d]).unwrap();
+    }
+    let extra = net.tx(
+        &alice,
+        TxBody::Delegate {
+            validator: vals[MAX_DELEGATIONS_PER_ACCOUNT].public_key(),
+            amount: UNITS_PER_COIN,
+        },
+    );
+    assert!(net.step(&[extra]).is_err());
+    net.nonce_back(&alice);
+    // Ajouter à une délégation existante reste permis.
+    let more = net.tx(
+        &alice,
+        TxBody::Delegate {
+            validator: vals[0].public_key(),
+            amount: UNITS_PER_COIN,
+        },
+    );
+    net.step(&[more]).unwrap();
+    // Un retrait qui laisserait moins d'1 pièce est refusé ; tout retirer, non.
+    let partial = net.tx(
+        &alice,
+        TxBody::Undelegate {
+            validator: vals[0].public_key(),
+            amount: UNITS_PER_COIN + UNITS_PER_COIN / 2,
+        },
+    );
+    assert!(net.step(&[partial]).is_err());
+    net.nonce_back(&alice);
+    let all = net.tx(
+        &alice,
+        TxBody::Undelegate {
+            validator: vals[0].public_key(),
+            amount: 2 * UNITS_PER_COIN,
+        },
+    );
+    net.step(&[all]).unwrap();
+    assert_eq!(net.s.staking().delegators_of(&Net::addr(&vals[0])).len(), 1);
+}
+
+#[test]
+fn rewards_are_settled_when_the_validator_leaves() {
+    let phase_end = 10;
+    let (mut net, _) = Net::new(4, phase_end);
+    let vals: Vec<KeyPair> = (0..5)
+        .map(|i| net.join(&format!("v{i}"), 20_000, 10_000))
+        .collect();
+    let alice = KeyPair::generate();
+    let a = Net::addr(&alice);
+    net.s.credit_for_tests(&a, 20_000 * UNITS_PER_COIN);
+    let d = net.tx(
+        &alice,
+        TxBody::Delegate {
+            validator: vals[0].public_key(),
+            amount: 10_000 * UNITS_PER_COIN,
+        },
+    );
+    net.step(&[d]).unwrap();
+    net.run_to(EPOCH_BLOCKS);
+    let op = Net::addr(&vals[0]);
+    let due = net.s.staking().pending_reward(&a, &op);
+    assert!(due > 0);
+    let before = net.s.balance(&a);
+    // v0 part : la récompense d'Alice lui est versée d'office, sa délégation
+    // passe en restitution.
+    let leave = net.tx(&vals[0], TxBody::Leave);
+    net.step(&[leave]).unwrap();
+    assert_eq!(net.s.balance(&a), before + due);
+    assert_eq!(net.s.staking().delegation(&a, &op), 0);
+    assert!(net.s.staking().delegators_of(&op).is_empty());
+    assert!(net.s.check_invariant());
+    net.run_to(EPOCH_BLOCKS + 2 + UNBONDING_BLOCKS);
+    assert_eq!(net.s.balance(&a), before + due + 10_000 * UNITS_PER_COIN);
+}
+
+#[test]
+fn snapshot_rebuilds_the_derived_indexes() {
+    let (mut net, _) = Net::new(4, 1_000);
+    let vals: Vec<KeyPair> = (0..3)
+        .map(|i| net.join(&format!("v{i}"), 20_000, 10_000))
+        .collect();
+    let alice = KeyPair::generate();
+    net.s
+        .credit_for_tests(&Net::addr(&alice), 100 * UNITS_PER_COIN);
+    let d = net.tx(
+        &alice,
+        TxBody::Delegate {
+            validator: vals[1].public_key(),
+            amount: 5 * UNITS_PER_COIN,
+        },
+    );
+    net.step(&[d]).unwrap();
+    let back: State = leyomi_core::decode_canonical(&encode(&net.s)).unwrap();
+    assert_eq!(back, net.s);
+    assert_eq!(back.state_root(), net.s.state_root());
+    let op = Net::addr(&vals[1]);
+    assert_eq!(back.staking().delegators_of(&op).len(), 2);
+    assert_eq!(
+        back.staking().operator_of(&vals[2].public_key()),
+        Some(Net::addr(&vals[2]))
+    );
 }

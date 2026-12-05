@@ -69,6 +69,9 @@ pub enum TxBody {
     ReportEquivocation { evidence: Vec<u8> } = 0x0A,
     /// Signale que le validateur de l'émetteur est prêt pour `version`.
     SignalUpgrade { version: u32 } = 0x0B,
+    /// Verse à l'émetteur les récompenses accumulées de toutes ses
+    /// délégations.
+    ClaimRewards = 0x0C,
 }
 
 /// Un paiement d'un [`TxBody::BatchTransfer`].
@@ -258,11 +261,12 @@ mod tests {
             TxBody::Leave,
             TxBody::ReportEquivocation { evidence: vec![] },
             TxBody::SignalUpgrade { version: 2 },
+            TxBody::ClaimRewards,
         ]
         .map(|b| encode(&b)[0]);
-        assert_eq!(codes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+        assert_eq!(codes, [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
         assert!(decode::<TxBody>(&[0x00]).is_err());
-        assert!(decode::<TxBody>(&[0x0C]).is_err());
+        assert!(decode::<TxBody>(&[0x0D]).is_err());
     }
 
     #[test]

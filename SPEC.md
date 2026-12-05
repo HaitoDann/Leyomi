@@ -148,7 +148,8 @@ stake total (propre + délégué) ; les **21** premiers (paramètre, jusqu'à 10
 forment l'ensemble actif.
 
 **Validateurs** :
-- inscription (`RegisterValidator`) : clé de consensus unique, fiche
+- inscription (`RegisterValidator`) : engage aussitôt **10 000 pièces** de
+  stake propre (délégation du compte à lui-même) ; clé de consensus unique, fiche
   (nom de 1 à 64 octets, site et contact de 128 octets au plus), commission,
   et **plafond de commission déclaré, définitif** (100 % au plus) ;
 - **commission** : 10 % proposés par défaut par les portefeuilles ; jamais
@@ -157,9 +158,11 @@ forment l'ensemble actif.
 - **départ** (`Leave`) : définitif ; tout le stake délégué au validateur part
   en restitution.
 
-**Délégation** : n'importe qui délègue à un validateur inscrit (`Delegate`).
+**Délégation** : n'importe qui délègue à un validateur inscrit (`Delegate`),
+**1 pièce au moins**, vers **32 validateurs au plus** par compte.
 `Undelegate` met le montant en **restitution pendant 21 jours** (151 200
-blocs) ; il est crédité automatiquement à l'échéance.
+blocs) ; il est crédité automatiquement à l'échéance. Un retrait partiel doit
+laisser au moins 1 pièce. Les récompenses : voir §6.
 
 **Présence** : un validateur n'est **attendu** que pour les blocs où il fait
 partie de l'ensemble actif. Chaque bloc `h` porte le certificat du bloc
@@ -253,9 +256,17 @@ proposeur = 20 % des frais
   candidats, jamais mis à l'écart pendant l'époque, stake propre d'au moins
   10 000 pièces, et **au moins 97 % de signatures** sur les blocs où ils
   étaient attendus.
-- Part d'un validateur : au prorata de son stake total. Il prélève sa
-  commission, le reste va à ses délégants (lui compris) au prorata.
-- Ce qui n'est pas versé retourne au réservoir.
+- Part d'un validateur : au prorata de son stake total. Sa commission lui
+  est versée aussitôt ; le reste est **attribué** à ses délégations (la
+  sienne comprise) au prorata, par un index cumulé : l'index du validateur
+  augmente de `reste × 10¹⁸ / stake total` (arrondi vers le bas).
+- Une délégation reçoit `montant × (index actuel − index au dernier
+  règlement) / 10¹⁸`. Elle est **réglée** (versée au délégant) par
+  `ClaimRewards`, et d'office à chaque `Delegate` ou `Undelegate` vers ce
+  validateur, à son départ (`Leave`) et avant une sanction. En cas de double
+  signature, ce qui est dû au stake propre du fautif est fondu.
+- Ce qui n'est pas versé ni attribué (arrondis compris) retourne au
+  réservoir. Les récompenses attribuées non réglées comptent dans l'offre.
 - Les propositions de blocs ne sont pas rémunérées à part : le proposeur
   reçoit déjà 20 % des frais du bloc.
 - Le plafond ne peut jamais être dépassé : la forge est toujours inférieure au
@@ -302,6 +313,7 @@ est basse.
 | `RegisterValidator` (0x06), `UpdateValidatorInfo` (0x07), `Unjail` (0x08), `Leave` (0x09) | Cycle de vie d'un validateur |
 | `ReportEquivocation` (0x0A) | Preuve de double signature |
 | `SignalUpgrade` (0x0B) | Signalement d'une version de protocole |
+| `ClaimRewards` (0x0C) | Verse les récompenses dues de toutes les délégations de l'émetteur |
 
 Autorisation d'une transaction :
 
@@ -320,6 +332,20 @@ aucune clé d'administration.
 - Démarrage d'un nœud : par instantané d'état, vérifié par les signatures des
   validateurs.
 - Nœud archive : facultatif, garde tout l'historique.
+- **Racine d'état** (`state_root`) : `H("ley/state" ‖ encode(variables
+  globales, racine des comptes))`. La racine des comptes est un arbre de
+  Merkle creux sur les 160 bits de l'adresse, de poids fort en tête (bit 0 à
+  gauche) : sous-arbre vide = 32 octets nuls ; sous-arbre d'un seul compte =
+  `H("ley/smt/leaf" ‖ encode(adresse, compte))` ; sinon
+  `H("ley/smt/node" ‖ gauche ‖ droite)`. Elle ne dépend que de l'ensemble des
+  comptes et se met à jour en au plus 160 empreintes par compte modifié.
+- Le staking entre dans les variables globales par sa propre racine :
+  `H("ley/state" ‖ encode(racine des fiches, racine des délégations, racine
+  des restitutions, autres variables))`. Fiches (chemin : adresse),
+  délégations (clé `(délégant, opérateur)`) et restitutions (clé `(hauteur,
+  bénéficiaire)`) sont des arbres de Merkle creux de même définition ; pour
+  une clé composée, le chemin est `H("ley/table/key" ‖ encode(clé))` sur
+  256 bits.
 
 ## 10. Questions encore ouvertes
 

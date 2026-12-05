@@ -196,7 +196,8 @@ pub fn entries_for_block(
 
     // Variations restantes : frappe, récompenses, restitutions.
     let mint_close = height <= after.phase_end() && height.checked_rem(MINT_PERIOD) == Some(0);
-    let mut touched: Vec<Address> = after.accounts().map(|(a, _)| *a).collect();
+    // Seuls les comptes modifiés par le bloc (sans parcourir tous les comptes).
+    let mut touched: Vec<Address> = after.changed_accounts(before);
     touched.extend(explained.keys().copied());
     touched.sort();
     touched.dedup();

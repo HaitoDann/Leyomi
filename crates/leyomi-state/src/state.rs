@@ -1,5 +1,6 @@
 //! État, application des transactions et des blocs.
 
+use crate::accounts::Accounts;
 use crate::fees::{next_base_fee, split_fee};
 use crate::mint::{INITIAL_MINT_DIFFICULTY, MINT_PERIOD, MintState, PowHasher, ShareError};
 use crate::staking::{EPOCH_BLOCKS, StakeDebit, Staking};
@@ -9,7 +10,7 @@ use leyomi_core::{
     MINT_PHASE_MS, MintShare, Params, PublicKey, SignedTransaction, TxBody, ValidatorInfo,
     ValidatorSet, encode, forge_amount, mint_amount,
 };
-use leyomi_crypto::{Domain, hash_tagged, merkle_root};
+use leyomi_crypto::{Domain, hash_tagged};
 use std::collections::BTreeMap;
 use thiserror::Error;
 
@@ -91,7 +92,7 @@ pub struct State {
     /// Hauteur du dernier bloc appliqué (0 : genèse).
     pub height: u64,
     pub params: Params,
-    pub(crate) accounts: BTreeMap<Address, Account>,
+    pub(crate) accounts: Accounts,
     /// Offre en circulation : émise moins fondue. Jamais plus que `MAX_SUPPLY`.
     pub(crate) supply: Amount,
     /// Unités forgées, partagées à chaque fin d'époque.
@@ -161,7 +162,7 @@ impl State {
             protocol_version: 1,
             height: 0,
             params,
-            accounts: BTreeMap::new(),
+            accounts: Accounts::default(),
             supply: 0,
             pending_rewards: 0,
             mint: MintState::new(difficulty),
@@ -235,6 +236,12 @@ impl State {
         self.accounts.iter()
     }
 
+    /// Comptes modifiés depuis `before` (en O(changements) quand `self`
+    /// dérive de `before`, ce qui est le cas d'un bloc appliqué).
+    pub fn changed_accounts(&self, before: &State) -> Vec<Address> {
+        self.accounts.changed_keys(&before.accounts)
+    }
+
     pub fn account(&self, address: &Address) -> Option<&Account> {
         self.accounts.get(address)
     }
@@ -286,11 +293,6 @@ impl State {
 
     /// Racine d'état : comptes triés par adresse, puis variables globales.
     pub fn state_root(&self) -> Hash {
-        let leaves: Vec<Hash> = self
-            .accounts
-            .iter()
-            .map(|(address, account)| hash_tagged(Domain::State, &encode(&(address, account))))
-            .collect();
         let globals = (
             &self.chain_id,
             self.protocol_version,
@@ -300,14 +302,14 @@ impl State {
             self.pending_rewards,
             self.base_fee_per_byte,
             &self.mint,
-            &self.staking,
+            self.staking.root(),
             self.phase_end,
             self.last_time_ms,
             self.mint_elapsed_ms,
             self.issuance_speedup,
             self.pending_upgrade,
             self.epoch_blocks,
-            merkle_root(&leaves),
+            self.accounts.root(),
         );
         hash_tagged(Domain::State, &encode(&globals))
     }
@@ -364,8 +366,9 @@ impl State {
                     .checked_sub(returned)
                     .ok_or(BlockError::Invariant)?;
                 for (address, amount) in credits {
-                    let a = next.accounts.entry(address).or_default();
-                    a.balance = a.balance.checked_add(amount).ok_or(BlockError::Invariant)?;
+                    next.accounts
+                        .credit(&address, amount)
+                        .ok_or(BlockError::Invariant)?;
                 }
             }
             if height == next.phase_end {
@@ -528,7 +531,8 @@ impl State {
             | TxBody::Unjail
             | TxBody::Leave
             | TxBody::ReportEquivocation { .. }
-            | TxBody::SignalUpgrade { .. } => {
+            | TxBody::SignalUpgrade { .. }
+            | TxBody::ClaimRewards => {
                 if let StakeDebit::Amount(a) = self.staking_tx(&tx.sender, height, &tx.body)? {
                     debit = debit.checked_add(a).ok_or(TxError::Overflow)?;
                 }
@@ -582,10 +586,8 @@ impl State {
             self.accounts.insert(address, account);
         }
         if to_proposer > 0 {
-            let p = self.accounts.entry(*proposer).or_default();
-            p.balance = p
-                .balance
-                .checked_add(to_proposer)
+            self.accounts
+                .credit(proposer, to_proposer)
                 .ok_or(TxError::Overflow)?;
         }
         self.supply = supply;
@@ -653,8 +655,9 @@ impl State {
     /// et à la construction d'états d'essai, jamais au protocole.
     #[doc(hidden)]
     pub fn credit_for_tests(&mut self, address: &Address, amount: Amount) {
-        let a = self.accounts.entry(*address).or_default();
+        let mut a = self.accounts.get(address).cloned().unwrap_or_default();
         a.balance = a.balance.saturating_add(amount);
+        self.accounts.insert(*address, a);
         self.supply = self.supply.saturating_add(amount);
     }
 }
