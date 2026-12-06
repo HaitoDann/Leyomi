@@ -1,0 +1,19 @@
+[package]
+name = "ahiora-state"
+description = "Machine d'état de Ahiora : comptes, envois, multisignatures, frais, melt & forge"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ahiora-crypto.workspace = true
+ahiora-core.workspace = true
+ahiora-consensus.workspace = true
+borsh.workspace = true
+thiserror.workspace = true
+imbl.workspace = true

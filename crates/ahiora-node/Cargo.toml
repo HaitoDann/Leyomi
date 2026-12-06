@@ -1,0 +1,41 @@
+[package]
+name = "ahiora-node"
+description = "Nœud Ahiora : genèse, stockage, chaîne, réseau local"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "ahiora-node"
+path = "src/main.rs"
+
+[dependencies]
+ahiora-crypto.workspace = true
+ahiora-core.workspace = true
+ahiora-state.workspace = true
+ahiora-consensus.workspace = true
+ahiora-keystore.workspace = true
+ahiora-pow.workspace = true
+anyhow.workspace = true
+borsh.workspace = true
+clap.workspace = true
+redb.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+blake3.workspace = true
+futures.workspace = true
+libp2p.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+axum.workspace = true
+tower.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+http-body-util.workspace = true

@@ -1,6 +1,6 @@
-//! Portefeuille Leyomi, application de bureau.
+//! Portefeuille Ahiora, application de bureau.
 //!
-//! Lance le serveur local de `leyomi-wallet` (127.0.0.1, port libre, jeton
+//! Lance le serveur local de `ahiora-wallet` (127.0.0.1, port libre, jeton
 //! aléatoire) dans ce processus et l'affiche dans une fenêtre. La fenêtre ne
 //! peut naviguer que sur cette adresse ; un lien externe s'ouvre dans le
 //! navigateur du système. Aucune commande Tauri n'est exposée à la page.
@@ -21,9 +21,9 @@ fn open_in_system_browser(url: &str) {
 }
 
 fn main() -> Result<()> {
-    let dir = leyomi_wallet::launch::default_dir();
+    let dir = ahiora_wallet::launch::default_dir();
     let runtime = tokio::runtime::Runtime::new()?;
-    let (url, server) = runtime.block_on(leyomi_wallet::launch::bind(dir, 0))?;
+    let (url, server) = runtime.block_on(ahiora_wallet::launch::bind(dir, 0))?;
     runtime.spawn(server);
 
     let start: url::Url = url.parse()?;
@@ -31,7 +31,7 @@ fn main() -> Result<()> {
     tauri::Builder::default()
         .setup(move |app| {
             WebviewWindowBuilder::new(app, "main", WebviewUrl::External(start.clone()))
-                .title("Leyomi")
+                .title("Ahiora")
                 .inner_size(1200.0, 820.0)
                 .min_inner_size(420.0, 600.0)
                 .on_navigation(move |target| {

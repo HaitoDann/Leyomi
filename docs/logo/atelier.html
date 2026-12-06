@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Atelier du logo Leyomi</title>
+<title>Atelier du logo Ahiora</title>
 <style>
 :root{--ink:#1A1410;--cream:#F2E8DA;--paper:#EFE8DD;--line:#d8cdbd;--muted:#6b5f52;--accent:#D9531E}
 *{box-sizing:border-box}
@@ -53,7 +53,7 @@ input[type=range]{width:100%;accent-color:var(--accent)}
     <div><svg id="p128" width="128" height="128" viewBox="0 0 100 100"></svg><br>128 px</div>
     <div><svg id="p32" width="32" height="32" viewBox="0 0 100 100"></svg><br>32 px</div>
     <div><svg id="p16" width="16" height="16" viewBox="0 0 100 100"></svg><br>16 px</div>
-    <div style="font-size:22px;color:var(--ink);display:flex;align-items:center;gap:6px"><svg id="pword" width="34" height="34" viewBox="0 0 100 100"></svg><b>Leyomi</b></div>
+    <div style="font-size:22px;color:var(--ink);display:flex;align-items:center;gap:6px"><svg id="pword" width="34" height="34" viewBox="0 0 100 100"></svg><b>Ahiora</b></div>
   </div>
   <div class="hint">Flèches : déplacer (Maj : ×5) · Suppr : effacer · Ctrl+D : dupliquer · Ctrl+Z : annuler</div>
 </main>
@@ -78,7 +78,7 @@ const PRESETS={
  'Lingot & pièce':()=>[S('circle',{x:50,y:38,w:34,h:34,fill:'url(#braise)'}),S('rect',{x:50,y:70,w:56,h:14,r:3,fill:'#F2E8DA'}),S('tri',{x:50,y:58,w:10,h:8,rot:180,fill:'#F28C28'})],
  'Vide':()=>[]};
 let st={shapes:PRESETS['Melt & forge'](),bg:'ink',sel:null};let hist=[];
-try{const s=JSON.parse(localStorage.getItem('leyomi-logo'));if(s&&s.shapes){st=s;uid=Math.max(0,...s.shapes.map(x=>x.id))+1}}catch(e){}
+try{const s=JSON.parse(localStorage.getItem('ahiora-logo'));if(s&&s.shapes){st=s;uid=Math.max(0,...s.shapes.map(x=>x.id))+1}}catch(e){}
 const $=id=>document.getElementById(id);
 const snap=()=>{hist.push(JSON.stringify(st));if(hist.length>80)hist.shift()};
 const pol=(cx,cy,rx,ry,a)=>[cx+rx*Math.cos(a*Math.PI/180),cy+ry*Math.sin(a*Math.PI/180)];
@@ -107,7 +107,7 @@ function render(){
  ['p128','p32','p16'].forEach(id=>$(id).innerHTML=DEFS+bgSvg(22)+st.shapes.map(shapeSvg).join(''));
  $('pword').innerHTML=plain.replace(/#F2E8DA/g,'#1A1410');
  $('stage').style.background=st.bg==='none'?'repeating-conic-gradient(#e6ddd0 0 25%,#fff 0 50%) 0 0/20px 20px':'transparent';
- layers();props();localStorage.setItem('leyomi-logo',JSON.stringify(st));
+ layers();props();localStorage.setItem('ahiora-logo',JSON.stringify(st));
 }
 const cur=()=>st.shapes.find(s=>s.id===st.sel);
 function layers(){$('layers').innerHTML=st.shapes.slice().reverse().map(s=>`<div data-id="${s.id}" class="${s.id===st.sel?'on':''}"><span>${NAMES[s.type]}</span><span style="width:14px;height:14px;border-radius:3px;background:${s.fill.startsWith('url')?'linear-gradient(#F28C28,#C2321F)':s.fill}"></span></div>`).join('')||'<span class="hint">Aucune forme.</span>'}
@@ -156,7 +156,7 @@ document.onkeydown=e=>{if(e.target.tagName==='INPUT')return;const s=cur();
  const m={ArrowLeft:[-n,0],ArrowRight:[n,0],ArrowUp:[0,-n],ArrowDown:[0,n]}[e.key];
  if(m){snap();s.x+=m[0];s.y+=m[1];render();e.preventDefault()}
  if(e.key==='Delete'||e.key==='Backspace'){del();e.preventDefault()}};
-$('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([exportSvg()],{type:'image/svg+xml'}));a.download='leyomi-logo.svg';a.click()};
+$('dl').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([exportSvg()],{type:'image/svg+xml'}));a.download='ahiora-logo.svg';a.click()};
 $('copy').onclick=async()=>{try{await navigator.clipboard.writeText(exportSvg());$('copy').textContent='Copié ✓'}catch(e){prompt('Code SVG :',exportSvg())}setTimeout(()=>$('copy').textContent='Copier le code',1500)};
 render();
 </script></body></html>

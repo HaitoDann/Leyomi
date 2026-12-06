@@ -1,27 +1,27 @@
 # Application de bureau du portefeuille : une fenêtre Tauri autour du serveur
-# local de `leyomi-wallet`. Hors du workspace principal (elle dépend de WebKit
+# local de `ahiora-wallet`. Hors du workspace principal (elle dépend de WebKit
 # sous Linux) ; construite et empaquetée par `.github/workflows/wallet.yml`.
 [package]
-name = "leyomi-wallet-app"
-description = "Portefeuille Leyomi (application de bureau)"
+name = "ahiora-wallet-app"
+description = "Portefeuille Ahiora (application de bureau)"
 version = "0.3.0"
 edition = "2024"
 rust-version = "1.87"
 license = "Apache-2.0"
-repository = "https://github.com/HaitoDann/Leyomi"
+repository = "https://github.com/HaitoDann/Ahiora"
 publish = false
 
 [workspace]
 
 [[bin]]
-name = "leyomi-wallet-app"
+name = "ahiora-wallet-app"
 path = "src/main.rs"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-leyomi-wallet = { path = "../crates/leyomi-wallet" }
+ahiora-wallet = { path = "../crates/ahiora-wallet" }
 anyhow = "1"
 tauri = { version = "2", features = [] }
 tokio = { version = "1", features = ["rt-multi-thread", "net"] }

@@ -1,6 +1,6 @@
-# Spécification de Leyomi (version 0.1, brouillon)
+# Spécification de Ahiora (version 0.1, brouillon)
 
-Leyomi (anciennement Uturoa, nom de code). Unité : le **LEYO**.
+Ahiora (anciennement Uturoa, nom de code). Unité : le **AHIO**.
 
 Ce document fixe les règles du protocole. Tant qu'une règle est marquée
 **à trancher**, elle n'est pas définitive.
@@ -21,15 +21,15 @@ Une monnaie, une fonction : envoyer de la valeur, vite et presque gratuitement.
 |---|---|
 | Hachage | BLAKE3-256 |
 | Signature | ed25519, clé publique typée (octet d'algorithme puis clé) |
-| Adresse | 20 octets : `H("ley/address" ‖ clé typée)[0..20]` |
-| Affichage | Bech32m, préfixe `ley`, donc `ley1…`. Casse mixte refusée |
-| Séparation de domaines | Tout hachage et tout message signé est préfixé par `longueur ‖ étiquette`, étiquettes en `ley/…` |
+| Adresse | 20 octets : `H("ahi/address" ‖ clé typée)[0..20]` |
+| Affichage | Bech32m, préfixe `ahi`, donc `ahi1…`. Casse mixte refusée |
+| Séparation de domaines | Tout hachage et tout message signé est préfixé par `longueur ‖ étiquette`, étiquettes en `ahi/…` |
 
-Étiquettes en vigueur : `ley/address`, `ley/state`, `ley/tx`, `ley/txid`,
-`ley/block`, `ley/vote`, `ley/proposal`, `ley/merkle/leaf`,
-`ley/merkle/node`, `ley/merkle/empty`, `ley/smt/leaf`, `ley/smt/node`,
-`ley/validators`, `ley/tx/approval`, `ley/table/key`, `ley/mint` (parts de
-frappe), `ley/commit` (certificat du bloc précédent).
+Étiquettes en vigueur : `ahi/address`, `ahi/state`, `ahi/tx`, `ahi/txid`,
+`ahi/block`, `ahi/vote`, `ahi/proposal`, `ahi/merkle/leaf`,
+`ahi/merkle/node`, `ahi/merkle/empty`, `ahi/smt/leaf`, `ahi/smt/node`,
+`ahi/validators`, `ahi/tx/approval`, `ahi/table/key`, `ahi/mint` (parts de
+frappe), `ahi/commit` (certificat du bloc précédent).
 
 ## 3. Unités
 
@@ -55,12 +55,12 @@ frappe), `ley/commit` (certificat du bloc précédent).
   toutes les signatures reçues : un nœud continue d'ajouter au certificat
   stocké les précommits valides arrivés après la décision, jusqu'à la
   construction du bloc suivant (comme Tendermint). Il sert à mesurer la présence des validateurs.
-  Son empreinte `H("ley/commit" ‖ certificat)` est dans l'en-tête
+  Son empreinte `H("ahi/commit" ‖ certificat)` est dans l'en-tête
   (`last_commit_hash`, zéros au premier bloc).
 - Contenu d'un bloc : l'en-tête, `last_commit`, les transactions, les parts
   de frappe, puis les signatures de présence. `tx_root` est la racine de
   Merkle des identifiants des transactions, puis des parts, puis des
-  présences (`H("ley/presence" ‖ présence)`), dans l'ordre du bloc.
+  présences (`H("ahi/presence" ‖ présence)`), dans l'ordre du bloc.
 
 ### 4.1 Vote pondéré par le stake (ADR 0005)
 
@@ -105,7 +105,7 @@ Tout changement d'ensemble décidé au bloc `h` prend effet au bloc `h + 2`.
 
 **Présence des candidats** (ADR 0009) : chaque candidat inscrit hors
 amorçage signe chaque bloc validé `h` comme observateur :
-`"ley/presence" ‖ borsh((chaîne, h, empreinte))`. Le proposeur du bloc
+`"ahi/presence" ‖ borsh((chaîne, h, empreinte))`. Le proposeur du bloc
 `h + 1` inclut ces signatures (au plus 256, triées par clé, sans doublon,
 toutes de candidats et valides, sinon le bloc est refusé). Elles ne comptent
 pas dans le quorum. L'état compte, par candidat et par époque, les blocs
@@ -206,8 +206,8 @@ premier bloc dont l'horodatage dépasse celui de l'adoption de **14 jours**
   - même identifiant de chaîne ;
   - bloc d'ancrage de hauteur `a` avec `h − 64 ≤ a < h`, et empreinte égale à
     celle de ce bloc ;
-  - jamais acceptée auparavant (identifiant `H("ley/mint" ‖ part)`) ;
-  - empreinte RandomX de `"ley/mint" ‖ part`, avec la clé du bloc `h`, sous la
+  - jamais acceptée auparavant (identifiant `H("ahi/mint" ‖ part)`) ;
+  - empreinte RandomX de `"ahi/mint" ‖ part`, avec la clé du bloc `h`, sous la
     cible : ses 8 premiers octets, en grand-boutiste, valent au plus
     `u64::MAX / difficulté`.
 - **Clé RandomX** du bloc `h` : l'empreinte du bloc de hauteur
@@ -317,9 +317,9 @@ est basse.
 
 Autorisation d'une transaction :
 
-- compte ordinaire : signature ed25519 de `"ley/tx" ‖ transaction`, la clé
+- compte ordinaire : signature ed25519 de `"ahi/tx" ‖ transaction`, la clé
   publique étant jointe tant que l'état ne la connaît pas ;
-- compte multisignature : approbations de `"ley/tx/approval" ‖ transaction`
+- compte multisignature : approbations de `"ahi/tx/approval" ‖ transaction`
   par au moins `m` signataires, indices strictement croissants.
 
 Toute évolution des règles passe par une nouvelle version de protocole,
@@ -332,19 +332,19 @@ aucune clé d'administration.
 - Démarrage d'un nœud : par instantané d'état, vérifié par les signatures des
   validateurs.
 - Nœud archive : facultatif, garde tout l'historique.
-- **Racine d'état** (`state_root`) : `H("ley/state" ‖ encode(variables
+- **Racine d'état** (`state_root`) : `H("ahi/state" ‖ encode(variables
   globales, racine des comptes))`. La racine des comptes est un arbre de
   Merkle creux sur les 160 bits de l'adresse, de poids fort en tête (bit 0 à
   gauche) : sous-arbre vide = 32 octets nuls ; sous-arbre d'un seul compte =
-  `H("ley/smt/leaf" ‖ encode(adresse, compte))` ; sinon
-  `H("ley/smt/node" ‖ gauche ‖ droite)`. Elle ne dépend que de l'ensemble des
+  `H("ahi/smt/leaf" ‖ encode(adresse, compte))` ; sinon
+  `H("ahi/smt/node" ‖ gauche ‖ droite)`. Elle ne dépend que de l'ensemble des
   comptes et se met à jour en au plus 160 empreintes par compte modifié.
 - Le staking entre dans les variables globales par sa propre racine :
-  `H("ley/state" ‖ encode(racine des fiches, racine des délégations, racine
+  `H("ahi/state" ‖ encode(racine des fiches, racine des délégations, racine
   des restitutions, autres variables))`. Fiches (chemin : adresse),
   délégations (clé `(délégant, opérateur)`) et restitutions (clé `(hauteur,
   bénéficiaire)`) sont des arbres de Merkle creux de même définition ; pour
-  une clé composée, le chemin est `H("ley/table/key" ‖ encode(clé))` sur
+  une clé composée, le chemin est `H("ahi/table/key" ‖ encode(clé))` sur
   256 bits.
 
 ## 10. Questions encore ouvertes

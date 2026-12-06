@@ -19,6 +19,110 @@ dependencies = [
 ]
 
 [[package]]
+name = "ahiora-consensus"
+version = "0.3.0"
+dependencies = [
+ "ahiora-core",
+ "ahiora-crypto",
+ "blake3",
+ "borsh",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ahiora-core"
+version = "0.3.0"
+dependencies = [
+ "ahiora-crypto",
+ "borsh",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ahiora-crypto"
+version = "0.3.0"
+dependencies = [
+ "bech32",
+ "blake3",
+ "borsh",
+ "ed25519-dalek",
+ "rand_core 0.6.4",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ahiora-keystore"
+version = "0.3.0"
+dependencies = [
+ "ahiora-crypto",
+ "anyhow",
+ "argon2",
+ "borsh",
+ "chacha20poly1305",
+ "hex",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "ahiora-pow"
+version = "0.3.0"
+dependencies = [
+ "ahiora-core",
+ "ahiora-state",
+ "blake3",
+ "randomx-rs",
+]
+
+[[package]]
+name = "ahiora-state"
+version = "0.3.0"
+dependencies = [
+ "ahiora-consensus",
+ "ahiora-core",
+ "ahiora-crypto",
+ "borsh",
+ "imbl",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "ahiora-wallet"
+version = "0.3.0"
+dependencies = [
+ "ahiora-core",
+ "ahiora-crypto",
+ "ahiora-keystore",
+ "ahiora-pow",
+ "ahiora-state",
+ "anyhow",
+ "axum",
+ "bip39",
+ "blake3",
+ "clap",
+ "hex",
+ "qrcode",
+ "rand_core 0.6.4",
+ "serde",
+ "serde_json",
+ "tokio",
+ "ureq",
+]
+
+[[package]]
+name = "ahiora-wallet-app"
+version = "0.3.0"
+dependencies = [
+ "ahiora-wallet",
+ "anyhow",
+ "tauri",
+ "tauri-build",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "aho-corasick"
 version = "1.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2053,110 +2157,6 @@ dependencies = [
  "bitflags 2.13.2",
  "serde",
  "unicode-segmentation",
-]
-
-[[package]]
-name = "leyomi-consensus"
-version = "0.3.0"
-dependencies = [
- "blake3",
- "borsh",
- "leyomi-core",
- "leyomi-crypto",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "leyomi-core"
-version = "0.3.0"
-dependencies = [
- "borsh",
- "leyomi-crypto",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "leyomi-crypto"
-version = "0.3.0"
-dependencies = [
- "bech32",
- "blake3",
- "borsh",
- "ed25519-dalek",
- "rand_core 0.6.4",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "leyomi-keystore"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "argon2",
- "borsh",
- "chacha20poly1305",
- "hex",
- "leyomi-crypto",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
-]
-
-[[package]]
-name = "leyomi-pow"
-version = "0.3.0"
-dependencies = [
- "blake3",
- "leyomi-core",
- "leyomi-state",
- "randomx-rs",
-]
-
-[[package]]
-name = "leyomi-state"
-version = "0.3.0"
-dependencies = [
- "borsh",
- "imbl",
- "leyomi-consensus",
- "leyomi-core",
- "leyomi-crypto",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "leyomi-wallet"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "axum",
- "bip39",
- "blake3",
- "clap",
- "hex",
- "leyomi-core",
- "leyomi-crypto",
- "leyomi-keystore",
- "leyomi-pow",
- "leyomi-state",
- "qrcode",
- "rand_core 0.6.4",
- "serde",
- "serde_json",
- "tokio",
- "ureq",
-]
-
-[[package]]
-name = "leyomi-wallet-app"
-version = "0.3.0"
-dependencies = [
- "anyhow",
- "leyomi-wallet",
- "tauri",
- "tauri-build",
- "tokio",
- "url",
 ]
 
 [[package]]
