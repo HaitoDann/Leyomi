@@ -4,7 +4,7 @@
 > ensuite, simple à utiliser, et capable d'être le moyen de paiement
 > d'autres projets.
 
-Leyomi (anciennement Uturoa, nom de code) ; son unité est le **LEYO**.
+Ahiora (anciennement Uturoa, nom de code) ; son unité est le **AHIO**.
 
 ## En une phrase
 

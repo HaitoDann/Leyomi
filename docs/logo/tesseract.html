@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Leyomi : logo tesseract</title>
+<title>Ahiora : logo tesseract</title>
 <style>
 /* VOICE sobre, technique ; IDEA un hypercube vu en projection ; PICTURE le logo animé, grand ;
    COLOUR encre, crème, braise ; TYPE system-ui ; LAYOUT réglages à gauche, logo et aperçus à droite */
@@ -30,7 +30,7 @@ main{padding:24px;display:flex;flex-direction:column;align-items:center;gap:22px
 @media(max-width:760px){body{grid-template-columns:1fr}aside{max-height:none;border-right:0;border-top:1px solid var(--line);order:2}#big{width:min(340px,86vw);height:min(340px,86vw)}}
 </style></head><body>
 <aside>
-  <h1>Leyomi : tesseract</h1>
+  <h1>Ahiora : tesseract</h1>
   <div class="hint">Un hypercube (cube en 4D) projeté : un cube dans un cube, reliés sommet à sommet. Chaque niveau en ajoute un à l'intérieur.</div>
 
   <h2>Fractale</h2>
@@ -66,7 +66,7 @@ main{padding:24px;display:flex;flex-direction:column;align-items:center;gap:22px
   <div class="row"><button class="primary" id="copy">Copier le SVG</button><button id="reset">Réglages d'origine</button></div>
 </aside>
 <main>
-  <svg id="big" viewBox="0 0 100 100" role="img" aria-label="Logo Leyomi : hypercube"></svg>
+  <svg id="big" viewBox="0 0 100 100" role="img" aria-label="Logo Ahiora : hypercube"></svg>
   <div class="sizes">
     <div><svg class="mini" width="128" height="128" viewBox="0 0 100 100"></svg><br>128</div>
     <div><svg class="mini" width="64" height="64" viewBox="0 0 100 100"></svg><br>64</div>
@@ -74,9 +74,9 @@ main{padding:24px;display:flex;flex-direction:column;align-items:center;gap:22px
     <div><svg class="mini" width="16" height="16" viewBox="0 0 100 100"></svg><br>16</div>
   </div>
   <div class="mock">
-    <div class="card dark"><svg class="mini" width="44" height="44" viewBox="0 0 100 100"></svg><span class="word">Leyomi</span></div>
-    <div class="card light"><svg class="mini" width="44" height="44" viewBox="0 0 100 100"></svg><span class="word">Leyomi</span></div>
-    <div class="card light"><svg class="mini" width="26" height="26" viewBox="0 0 100 100"></svg><span class="amt">1 250,00 <b>LEYO</b></span></div>
+    <div class="card dark"><svg class="mini" width="44" height="44" viewBox="0 0 100 100"></svg><span class="word">Ahiora</span></div>
+    <div class="card light"><svg class="mini" width="44" height="44" viewBox="0 0 100 100"></svg><span class="word">Ahiora</span></div>
+    <div class="card light"><svg class="mini" width="26" height="26" viewBox="0 0 100 100"></svg><span class="amt">1 250,00 <b>AHIO</b></span></div>
   </div>
   <div class="leg">Les aperçus et l'export montrent l'image fixe (angles de gauche) ; le grand logo tourne si l'animation est active.</div>
 </main>
@@ -86,7 +86,7 @@ const $=id=>document.getElementById(id);
 const DEF={depth:2,ratio:.5,w:2.2,dot:2.4,scale:34,pw:2.6,axw:0,ayw:0,ay:35,ax:25,speed:18};
 const C={bg:'#1A1410',cream:'#F2E8DA',e1:'#F28C28',e2:'#C2321F'};
 let st={...DEF};
-try{const s=JSON.parse(localStorage.getItem('leyomi-tess')||'null');if(s)st={...DEF,...s}}catch(e){}
+try{const s=JSON.parse(localStorage.getItem('ahiora-tess')||'null');if(s)st={...DEF,...s}}catch(e){}
 // 16 sommets, 32 arêtes (sommets qui diffèrent d'une seule coordonnée)
 const V=[];for(let i=0;i<16;i++)V.push([i&1?1:-1,i&2?1:-1,i&4?1:-1,i&8?1:-1]);
 const E=[];for(let i=0;i<16;i++)for(let b=0;b<4;b++){const j=i^(1<<b);if(j>i)E.push([i,j,b])}
@@ -131,7 +131,7 @@ function render(){
   const a=still();if($('anim').checked){a.xw+=t4;a.yw+=t4*.62}
   $('big').innerHTML=draw(a,true);
   const s=draw(still(),false);document.querySelectorAll('.mini').forEach(m=>m.innerHTML=s);
-  try{localStorage.setItem('leyomi-tess',JSON.stringify(st))}catch(e){}}
+  try{localStorage.setItem('ahiora-tess',JSON.stringify(st))}catch(e){}}
 function bind(){for(const k of Object.keys(DEF)){const el=$(k),sp=el.nextElementSibling;el.value=st[k];sp.textContent=String(st[k]);
   el.oninput=()=>{st[k]=+el.value;sp.textContent=el.value;render()}}}
 document.querySelectorAll('input[type=checkbox],input[type=radio]').forEach(i=>i.addEventListener('change',render));

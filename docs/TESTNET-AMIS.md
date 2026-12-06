@@ -1,6 +1,6 @@
-# Testnet entre amis : `leyomi-testnet-2`
+# Testnet entre amis : `ahiora-testnet-2`
 
-But : faire essayer Leyomi à des amis, mesurer la charge et **vivre la
+But : faire essayer Ahiora à des amis, mesurer la charge et **vivre la
 bascule vers la preuve d'enjeu** en une dizaine de jours au lieu d'un an.
 
 Ce testnet n'a **aucune valeur**. Il sera effacé.
@@ -25,8 +25,8 @@ Sur Copper, comme dans `DEPLOYER-PROXMOX.md` §2, mais avec les options du
 testnet entre amis :
 
 ```bash
-read -rs -p "Mot de passe des clés : " LEYOMI_KEY_PASSWORD; echo; export LEYOMI_KEY_PASSWORD
-./leyomi-node devnet --dir testnet2 --chain-id leyomi-testnet-2 \
+read -rs -p "Mot de passe des clés : " AHIORA_KEY_PASSWORD; echo; export AHIORA_KEY_PASSWORD
+./ahiora-node devnet --dir testnet2 --chain-id ahiora-testnet-2 \
   --hosts 192.168.1.22,192.168.1.21,192.168.1.23,192.168.1.233 \
   --names Cinnamon,Amber,Obsidian,Pearl \
   --base-port 26656 \
@@ -51,7 +51,7 @@ Deux redirections sur ta box, vers Copper :
 | 26656 | Copper : 26656 | Les nœuds des amis qui veulent devenir validateurs |
 
 Note l'identité réseau de Copper (la ligne `p2p/…` affichée au démarrage du
-nœud, ou dans `journalctl -u leyomi`). L'adresse à donner aux amis est :
+nœud, ou dans `journalctl -u ahiora`). L'adresse à donner aux amis est :
 
 ```text
 /ip4/TON_IP_PUBLIQUE/tcp/26656/p2p/IDENTITÉ_DE_COPPER
@@ -68,16 +68,16 @@ envoie-lui des pièces (au moins 2 pièces par compte de charge, plus les
 frais) :
 
 ```bash
-./leyomi-node new-key --out charge.json
+./ahiora-node new-key --out charge.json
 ```
 
 ## 2. Les amis : installer le portefeuille
 
 1. Aller sur la page des releases du dépôt GitHub et télécharger
    l'installeur de leur système :
-   - Windows : `Leyomi_0.3.0_x64-setup.exe` (ou le `.msi`) ;
-   - macOS : `Leyomi_0.3.0_aarch64.dmg` (Mac M1 à M4) ou
-     `Leyomi_0.3.0_x64.dmg` (Mac Intel) ;
+   - Windows : `Ahiora_0.3.0_x64-setup.exe` (ou le `.msi`) ;
+   - macOS : `Ahiora_0.3.0_aarch64.dmg` (Mac M1 à M4) ou
+     `Ahiora_0.3.0_x64.dmg` (Mac Intel) ;
    - Linux : `.AppImage` (rendre exécutable puis double-clic) ou `.deb`.
 2. **Les installeurs ne sont pas signés.** Au premier lancement :
    - Windows : « Windows a protégé votre ordinateur », puis **Informations
@@ -99,16 +99,16 @@ minées pendant la semaine de frappe.
 
 ```bash
 # 1. Programme (archive Linux de la release)
-tar xzf leyomi-v0.3.0-linux-x86_64.tar.gz && cd leyomi-v0.3.0-linux-x86_64
+tar xzf ahiora-v0.3.0-linux-x86_64.tar.gz && cd ahiora-v0.3.0-linux-x86_64
 # genesis.json : le fichier testnet2/genesis.json envoyé par Haito, à poser ici
 
 # 2. Clé du validateur (garder le mot de passe)
-read -rs -p "Mot de passe de la clé : " LEYOMI_KEY_PASSWORD; echo; export LEYOMI_KEY_PASSWORD
-./leyomi-node new-key --out validateur.json     # affiche son adresse ley1…
+read -rs -p "Mot de passe de la clé : " AHIORA_KEY_PASSWORD; echo; export AHIORA_KEY_PASSWORD
+./ahiora-node new-key --out validateur.json     # affiche son adresse ahi1…
 
 # 3. Lancer le nœud (le laisser tourner, de préférence en service systemd :
 #    voir TESTNET-LOCAL.md §4)
-./leyomi-node run --genesis genesis.json --key validateur.json --data-dir donnees \
+./ahiora-node run --genesis genesis.json --key validateur.json --data-dir donnees \
   --listen /ip4/0.0.0.0/tcp/26656 --api 127.0.0.1:8545 \
   --peer /ip4/IP_PUBLIQUE_DE_HAITO/tcp/26656/p2p/IDENTITÉ_DE_COPPER
 ```
@@ -118,7 +118,7 @@ read -rs -p "Mot de passe de la clé : " LEYOMI_KEY_PASSWORD; echo; export LEYOM
 5. S'inscrire, quand le nœud est synchronisé :
 
 ```bash
-./leyomi-node register-validator --api 127.0.0.1:8545 --key validateur.json \
+./ahiora-node register-validator --api 127.0.0.1:8545 --key validateur.json \
   --name "Nom public" --site "Ville" --commission 5 --max-commission 20
 ```
 
@@ -143,7 +143,7 @@ où l'on peut aussi **retirer** une délégation.
 Depuis Copper (ou depuis un PC avec un tunnel SSH vers l'API) :
 
 ```bash
-./leyomi-node load --api 127.0.0.1:8545 --key charge.json \
+./ahiora-node load --api 127.0.0.1:8545 --key charge.json \
   --accounts 200 --fund 2 --tps 20 --duration 300
 ```
 

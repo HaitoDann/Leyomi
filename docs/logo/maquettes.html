@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Leyomi : maquettes</title>
+<title>Ahiora : maquettes</title>
 <style>
 /* VOICE sobre, technique, chaleureux
    IDEA le réseau maillé du logo : des nœuds égaux reliés, un triangle plein = bloc validé
@@ -72,7 +72,7 @@ td.r,th.r{text-align:right}
 <!-- PORTEFEUILLE -->
 <div class="view app" id="v-portefeuille">
   <header class="bar">
-    <h1 class="brand"><svg class="logo" width="34" height="34" viewBox="0 0 100 100"></svg>leyomi</h1>
+    <h1 class="brand"><svg class="logo" width="34" height="34" viewBox="0 0 100 100"></svg>ahiora</h1>
     <div class="tabs"><span class="on">Accueil</span><span>Envoyer</span><span>Recevoir</span><span>Historique</span><span>Frapper</span><span>Déléguer</span><span>Réglages</span></div>
     <span class="pill"><span class="node"></span>Nœud public · bloc 184 302</span>
   </header>
@@ -80,7 +80,7 @@ td.r,th.r{text-align:right}
     <section class="card c12 hero">
       <div>
         <h2>Solde disponible</h2>
-        <div class="big">12 480,52<em>LEYO</em></div>
+        <div class="big">12 480,52<em>AHIO</em></div>
         <div class="sub">dont 10 000 délégués · 38,40 de récompenses à réclamer</div>
         <div class="actions"><button class="btn main">Envoyer</button><button class="btn">Recevoir</button><button class="btn">Réclamer 38,40</button></div>
       </div>
@@ -103,8 +103,8 @@ td.r,th.r{text-align:right}
     <section class="card c6">
       <h2>Envoyer</h2>
       <div style="display:grid;gap:10px">
-        <div class="kv" style="grid-template-columns:1fr"><div><span>Destinataire</span><b class="mono">ley1q8f3…x7kd2m</b></div></div>
-        <div class="kv"><div><span>Montant</span><b>125,00 LEYO</b></div><div><span>Frais</span><b>0,002 LEYO</b></div></div>
+        <div class="kv" style="grid-template-columns:1fr"><div><span>Destinataire</span><b class="mono">ahi1q8f3…x7kd2m</b></div></div>
+        <div class="kv"><div><span>Montant</span><b>125,00 AHIO</b></div><div><span>Frais</span><b>0,002 AHIO</b></div></div>
         <div class="sub">80 % des frais sont fondus, 20 % vont au proposeur du bloc.</div>
         <div class="actions" style="margin-top:4px"><button class="btn main">Vérifier et signer</button></div>
       </div>
@@ -115,8 +115,8 @@ td.r,th.r{text-align:right}
 <!-- OBSERVATOIRE -->
 <div class="view app" id="v-observatoire">
   <header class="bar">
-    <h1 class="brand"><svg class="logo" width="34" height="34" viewBox="0 0 100 100"></svg>leyomi <small>observatoire</small></h1>
-    <span class="pill"><span class="node"></span>leyomi-testnet-2 · phase 2</span>
+    <h1 class="brand"><svg class="logo" width="34" height="34" viewBox="0 0 100 100"></svg>ahiora <small>observatoire</small></h1>
+    <span class="pill"><span class="node"></span>ahiora-testnet-2 · phase 2</span>
   </header>
   <div class="grid">
     <section class="card c12 hero">
@@ -175,7 +175,7 @@ let a=13;const reduce=matchMedia('(prefers-reduced-motion: reduce)');
 function spin(){spheres.forEach(([el,g])=>{if(el.closest('.view.on'))el.innerHTML=logo(a,-6,{w:.9,dot:1.9,back:.35,bg:false,S:44,id:g})});if(!reduce.matches){a+=.08;requestAnimationFrame(spin)}}
 // icônes de liste : petit triangle maillé
 const tri=(col,fill)=>`<svg class="ico" viewBox="0 0 34 34"><circle cx="17" cy="17" r="16" fill="#241E1A"/><path d="M17 8 L26 24 H8 Z" fill="${fill}" stroke="${col}" stroke-width="1.6" stroke-linejoin="round"/><circle cx="17" cy="8" r="2" fill="${col}"/><circle cx="26" cy="24" r="2" fill="${col}"/><circle cx="8" cy="24" r="2" fill="${col}"/></svg>`;
-const ops=[['in','Frappe : partage de la période','bloc 184 300 · confirmé','+ 412,80'],['out','Envoi à Amber','bloc 184 211 · confirmé','− 125,00'],['in','Récompenses de délégation','bloc 183 900 · confirmé','+ 21,14'],['out','Délégation à Obsidian','bloc 182 410 · confirmé','− 10 000,00'],['in','Reçu de ley1x9…2fa0','bloc 181 077 · confirmé','+ 2 500,00']];
+const ops=[['in','Frappe : partage de la période','bloc 184 300 · confirmé','+ 412,80'],['out','Envoi à Amber','bloc 184 211 · confirmé','− 125,00'],['in','Récompenses de délégation','bloc 183 900 · confirmé','+ 21,14'],['out','Délégation à Obsidian','bloc 182 410 · confirmé','− 10 000,00'],['in','Reçu de ahi1x9…2fa0','bloc 181 077 · confirmé','+ 2 500,00']];
 document.getElementById('ops').innerHTML=ops.map(([k,t,s,m])=>`<div class="it">${tri(k==='in'?'#F28C28':'#998C7D',k==='in'?'rgba(242,140,40,.2)':'transparent')}<b>${t}</b><span class="amt ${k}">${m}</span><span class="sub">${s}</span><span></span></div>`).join('');
 const dels=[['Obsidian','commission 5 %','8 000,00','31,02'],['Pearl','commission 3 %','2 000,00','7,38']];
 document.getElementById('dels').innerHTML=dels.map(([n,c,m,r])=>`<div class="it">${tri('#F28C28','#F2E8DA')}<b>${n}</b><span class="amt">${m}</span><span class="sub">${c}</span><span class="amt in" style="font-size:13px">+ ${r} à réclamer</span></div>`).join('');

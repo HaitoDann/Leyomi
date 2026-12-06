@@ -16,8 +16,8 @@ de modifier un solde ou d'annuler un bloc validé.
 Sur chaque nœud joignable :
 
 ```bash
-leyomi-node info --genesis genesis.json --data-dir /var/lib/leyomi
-journalctl -u leyomi -n 200 --no-pager
+ahiora-node info --genesis genesis.json --data-dir /var/lib/ahiora
+journalctl -u ahiora -n 200 --no-pager
 ```
 
 Noter la **dernière hauteur validée** `H` et son **empreinte**. Tous les
@@ -39,9 +39,9 @@ Une version de protocole publiée pour l'occasion inscrit, à la hauteur
 `H + 1`, l'ensemble décidé. Chaque opérateur :
 
 ```bash
-systemctl stop leyomi
+systemctl stop ahiora
 # installer la version publiée (même procédure qu'une mise à jour)
-systemctl start leyomi
+systemctl start ahiora
 ```
 
 Les nœuds repartent de la hauteur `H` avec leurs données : rien n'est

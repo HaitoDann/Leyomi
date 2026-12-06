@@ -1,13 +1,13 @@
 [workspace]
 members = [
-    "crates/leyomi-crypto",
-    "crates/leyomi-core",
-    "crates/leyomi-consensus",
-    "crates/leyomi-state",
-    "crates/leyomi-pow",
-    "crates/leyomi-node",
-    "crates/leyomi-wallet",
-    "crates/leyomi-keystore",
+    "crates/ahiora-crypto",
+    "crates/ahiora-core",
+    "crates/ahiora-consensus",
+    "crates/ahiora-state",
+    "crates/ahiora-pow",
+    "crates/ahiora-node",
+    "crates/ahiora-wallet",
+    "crates/ahiora-keystore",
 ]
 resolver = "3"
 
@@ -16,15 +16,15 @@ version = "0.3.0"
 edition = "2024"
 rust-version = "1.87"
 license = "Apache-2.0"
-repository = "https://github.com/HaitoDann/Leyomi"
+repository = "https://github.com/HaitoDann/Ahiora"
 
 [workspace.dependencies]
-leyomi-crypto = { path = "crates/leyomi-crypto" }
-leyomi-keystore = { path = "crates/leyomi-keystore" }
-leyomi-core = { path = "crates/leyomi-core" }
-leyomi-consensus = { path = "crates/leyomi-consensus" }
-leyomi-state = { path = "crates/leyomi-state" }
-leyomi-pow = { path = "crates/leyomi-pow" }
+ahiora-crypto = { path = "crates/ahiora-crypto" }
+ahiora-keystore = { path = "crates/ahiora-keystore" }
+ahiora-core = { path = "crates/ahiora-core" }
+ahiora-consensus = { path = "crates/ahiora-consensus" }
+ahiora-state = { path = "crates/ahiora-state" }
+ahiora-pow = { path = "crates/ahiora-pow" }
 anyhow = "1"
 argon2 = "0.5"
 bech32 = "0.9"

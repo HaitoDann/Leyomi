@@ -5,14 +5,14 @@
 
 use libfuzzer_sys::fuzz_target;
 use std::sync::OnceLock;
-use leyomi_core::{Address, Params, SignedTransaction, UNITS_PER_COIN};
-use leyomi_crypto::KeyPair;
-use leyomi_state::State;
+use ahiora_core::{Address, Params, SignedTransaction, UNITS_PER_COIN};
+use ahiora_crypto::KeyPair;
+use ahiora_state::State;
 
 fn base() -> &'static State {
     static STATE: OnceLock<State> = OnceLock::new();
     STATE.get_or_init(|| {
-        let mut s = State::genesis("leyomi-fuzz", Params::default());
+        let mut s = State::genesis("ahiora-fuzz", Params::default());
         // Comptes déterministes, pour que le fuzzeur retrouve leurs adresses.
         for i in 0..4u8 {
             let kp = KeyPair::from_secret_bytes(&[i + 1; 32]);
